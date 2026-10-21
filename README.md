@@ -22,4 +22,32 @@ nothing else needs configuring.
 
 ## Commands
 
-- `/overwatch ping` - Check the extension is loaded
+- `/ow rank [battletag] [member]` - Competitive ranks for a BattleTag, or for a member's linked accounts (default: you)
+- `/ow q|queue players [mode]` - Which linked accounts and roles let the mentioned players (e.g. `@Alex @Alphacow`) queue together.
+  `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). If none can, shows the 3 closest
+  matchups and how many divisions apart they are
+- `/ow account add|remove|list [member]` - Link Overwatch accounts to your Discord account, or another member's;
+  `list` shows each account's PC ranks
+- `/ow account override battletag role [rank] [member]` - Use a rank instead of OverFast's for one account and role,
+  until OverFast shows a different rank from when it was set. It still applies while the account isn't found or
+  has no rank for that role, and is applied silently everywhere ranks are shown. Leave `rank` empty to remove it.
+
+## Data
+
+- Ranks come from the [OverFast API](https://overfast-api.tekrop.fr), using the same
+  endpoints and rank parsing as [ow-rank-distribution](https://github.com/Zephreo/ow-rank-distribution).
+  `overfast.py` is a Python port of the rank parts of its `OverfastClient.java`.
+  `Rank.value` maps a rank to 0 (Bronze 5) to 44 (Champion 1) for calculations.
+- `grouping.py` works out which account/role picks let a set of players queue together,
+  using the rank-spread limits for the group's highest rank. Role queue: 7 divisions for Emerald
+  or below, 6 for Diamond, 4 for Master, 3 for Grandmaster, 2 for Champion. Open queue: 10 below
+  Master, 7 for Master, 3 for Grandmaster, 2 for Champion. Used by `/ow queue`.
+- Rank emojis: `assets/build_rank_emojis.py` builds one per rank (e.g. `diamond2`) from
+  Blizzard's icons in `assets/ranks/`, and `assets/upload_emojis.py` uploads them as
+  the bot's application emojis (`--replace` after a rebuild). The cog looks them up by
+  name when it loads, falling back to `:diamond2:` text if one is missing.
+- Role emojis: `assets/build_role_emojis.py` builds `tank`, `damage`, `support` and `open`
+  from Blizzard's role icons in `assets/roles/`; `/ow queue` shows them in place of `T:`/`D:`/`S:`
+  once uploaded with the same script.
+- Linked accounts are stored in this folder's `config.json` (gitignored), keyed by
+  Discord user id so they apply in every server.

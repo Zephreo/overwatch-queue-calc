@@ -1,34 +1,395 @@
+import asyncio
 import logging
-from pathlib import Path
+import re
+from typing import Literal
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
+from .grouping import (MAX_GROUP_SIZE, GroupConfiguration, Queue, RankOption, closest_configurations, group_configurations,
+	rank_options)
+from .overfast import (DIVISIONS, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
+	Rank, normalize_battletag, to_player_id)
+from .store import Config, RankOverride
 
-# Kept inside the extension folder so it never collides with the host's config.json.
-CONFIG_FILE = Path(__file__).resolve().parent / 'config.json'
+MESSAGE_LIMIT = 2000  # Discord's max message length
+MENTION = re.compile(r'<@!?(\d+)>')
+ROLE_LETTERS = {'tank': 'T', 'damage': 'D', 'support': 'S', 'open': 'O'}
+ROLE_NAMES = {'tank': 'Tank', 'damage': 'Damage', 'support': 'Support', 'open': 'Open Queue'}
+QUEUE_NAMES = {'role': 'role queue', 'open': 'open queue'}
+
+def format_ranks(ranks: dict[str, Rank]) -> str:
+	"""'Tank Diamond 4, Damage Emerald 1'."""
+	return ', '.join(f"{role.title()} {rank}" for role, rank in ranks.items())
+
+def account_name(player_id: str) -> str:
+	"""'Name-1234' -> 'Name'."""
+	name, sep, _ = player_id.rpartition('-')
+	return name if sep else player_id
 
 class Overwatch(commands.Cog):
 	"""Overwatch features for the bot."""
 
-	# All commands live under '/overwatch ...' so they can't clash with the host's commands.
-	group = app_commands.Group(name='overwatch', description="Overwatch commands")
+	# All commands live under '/ow ...' so they can't clash with the host's commands.
+	group = app_commands.Group(name='ow', description="Overwatch commands")
+	account = app_commands.Group(name='account', description="Manage linked Overwatch accounts", parent=group)
 
 	def __init__(self, bot: commands.Bot):
 		self.bot = bot
 		# Child of the host's logger, so output goes to the same terminal and output.log.
 		self.log = logging.getLogger('voice-channel-status.overwatch')
+		self.config = Config()
 
 	async def cog_load(self) -> None:
 		"""Called when the extension is loaded. Start background tasks / load config here."""
-		self.log.info("Overwatch extension loaded")
+		self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30))
+		self.overfast = OverfastClient(self.session)
+		self.app_emojis = await self._fetch_app_emojis()
+		self.log.info(f"Overwatch extension loaded with {len(self.app_emojis)} application emojis")
 
 	async def cog_unload(self) -> None:
 		"""Called when the extension is unloaded. Stop background tasks / close sessions here."""
+		await self.session.close()
 		self.log.info("Overwatch extension unloaded")
 
-	@group.command(name='ping', description="Check the Overwatch extension is running")
-	async def ping(self, interaction: discord.Interaction) -> None:
-		await interaction.response.send_message("Overwatch extension is running", ephemeral=True)
+	async def _fetch_app_emojis(self) -> dict[str, str]:
+		"""The bot's application emojis by name, e.g. {'diamond2': '<:diamond2:123>'}."""
+		if self.bot.application_id is None:
+			return {}  # Not logged in
+		try:
+			emojis = await self.bot.fetch_application_emojis()
+		except discord.HTTPException as e:
+			self.log.warning(f"Couldn't fetch application emojis, ranks will show as text: {e}")
+			return {}
+		return {emoji.name: str(emoji) for emoji in emojis}
+
+	def rank_emoji(self, rank: Rank) -> str:
+		"""The rank's application emoji (see assets/upload_emojis.py), or its name as text if it's missing."""
+		name = f'{rank.division}{rank.tier}'
+		return self.app_emojis.get(name, f':{name}:')
+
+	def role_label(self, role: str) -> str:
+		"""The role's application emoji (see assets/upload_emojis.py), or 'T: ' etc. if it's missing."""
+		return self.app_emojis.get(role, f'{ROLE_LETTERS[role]}: ')
+
+	@group.command(name='rank', description="Show competitive ranks for a BattleTag, or a member's linked accounts")
+	@app_commands.describe(
+		battletag="BattleTag to look up, e.g. Name#1234 (letter case matters)",
+		member="Show this member's linked accounts instead (default: you)",
+	)
+	async def rank(self, interaction: discord.Interaction, battletag: str | None = None, member: discord.Member | None = None) -> None:
+		if battletag:
+			lookups = [(normalize_battletag(battletag), None)]
+		else:
+			target = member or interaction.user
+			battletags = self.config.get_battletags(target.id)
+			if not battletags:
+				await interaction.response.send_message(
+					f"{target.display_name} has no linked Overwatch accounts. Link one with `/ow account add`.", ephemeral=True)
+				return
+			lookups = [(tag, target.id) for tag in battletags]
+
+		await interaction.response.defer(thinking=True)
+		blocks = await asyncio.gather(*(self._describe_ranks(tag, user_id) for tag, user_id in lookups))
+		# The BattleTag is user input, so never let it ping anyone.
+		await interaction.followup.send('\n\n'.join(blocks), allowed_mentions=discord.AllowedMentions.none())
+
+	async def _describe_ranks(self, battletag: str, user_id: int | None = None) -> str:
+		"""An account's ranks. Given the user it's linked to, their overrides silently replace OverFast's PC ranks."""
+		summary, error = await self._fetch_summary(battletag)
+		ranks, _ = self._effective_ranks(user_id, battletag, summary)
+
+		lines = [f"**{battletag}**"]
+		if ranks:
+			season = f" (season {summary.pc.season})" if summary and summary.pc else ""
+			lines.append(f"PC{season}: {format_ranks(ranks)}")
+		if summary and summary.console and (roles := summary.console.roles()):
+			lines.append(f"Console (season {summary.console.season}): {format_ranks(roles)}")
+		if len(lines) == 1:
+			if isinstance(error, PlayerNotFound):
+				return f"**{battletag}**: not found (letter case matters)"
+			if error:
+				return f"**{battletag}**: couldn't reach the OverFast API, try again later"
+			lines.append("No competitive ranks, the profile may be private")
+		return '\n'.join(lines)
+
+	async def _fetch_summary(self, battletag: str) -> tuple[PlayerSummary | None, OverfastError | None]:
+		"""An account's OverFast summary, or the error if OverFast couldn't provide it."""
+		try:
+			return await self.overfast.get_player_summary(to_player_id(battletag)), None
+		except PlayerNotFound as e:
+			return None, e
+		except OverfastError as e:
+			self.log.warning(f"OverFast lookup failed for {battletag}: {e}")
+			return None, e
+
+	def _effective_ranks(self, user_id: int | None, battletag: str, summary: PlayerSummary | None) -> tuple[dict[str, Rank], set[str]]:
+		"""An account's PC ranks by role with the user's overrides applied, and which roles were overridden.
+
+		Overrides that OverFast has moved past (see RankOverride.applies) are cleared here.
+		"""
+		current = summary.pc.roles() if summary and summary.pc else {}
+		ranks, overridden = dict(current), set()
+		overrides = self.config.get_overrides(user_id, battletag) if user_id is not None else {}
+		for role, override in overrides.items():
+			if override.applies(current.get(role)):
+				ranks[role] = override.rank
+				overridden.add(role)
+			else:
+				self.config.clear_override(user_id, battletag, role)
+				self.log.info(f"Cleared {battletag}'s {role} override of {override.rank}: OverFast went from {override.baseline} to {current[role]}")
+		return {role: ranks[role] for role in ROLES if role in ranks}, overridden
+
+	# Slash commands can't have aliases, so 'q' and 'queue' are two commands sharing one implementation.
+	@group.command(name='queue', description="Show which accounts and roles let these players queue together")
+	@app_commands.describe(
+		players="The players to queue with, as mentions, e.g. @Alex @Alphacow",
+		mode="Role queue (5v5, the default) or open queue (6v6)",
+	)
+	async def queue(self, interaction: discord.Interaction, players: str, mode: Queue = 'role') -> None:
+		await self._queue(interaction, players, mode)
+
+	@group.command(name='q', description="Show which accounts and roles let these players queue together")
+	@app_commands.describe(
+		players="The players to queue with, as mentions, e.g. @Alex @Alphacow",
+		mode="Role queue (5v5, the default) or open queue (6v6)",
+	)
+	async def q(self, interaction: discord.Interaction, players: str, mode: Queue = 'role') -> None:
+		await self._queue(interaction, players, mode)
+
+	async def _queue(self, interaction: discord.Interaction, players: str, mode: Queue) -> None:
+		if interaction.guild is None:
+			await interaction.response.send_message("Use this in a server.", ephemeral=True)
+			return
+		user_ids = list(dict.fromkeys(int(user_id) for user_id in MENTION.findall(players)))
+		if not user_ids:
+			await interaction.response.send_message("Mention the players to queue with, e.g. `@Alex @Alphacow`.", ephemeral=True)
+			return
+		if len(user_ids) > MAX_GROUP_SIZE[mode]:
+			await interaction.response.send_message(f"{QUEUE_NAMES[mode].capitalize()} groups can have at most {MAX_GROUP_SIZE[mode]} players.", ephemeral=True)
+			return
+
+		await interaction.response.defer(thinking=True)
+		members: dict[int, discord.Member] = {}
+		for user_id in user_ids:
+			member = interaction.guild.get_member(user_id)
+			if member is None:
+				try:
+					member = await interaction.guild.fetch_member(user_id)
+				except discord.NotFound:
+					await interaction.followup.send(f"<@{user_id}> isn't in this server.", allowed_mentions=discord.AllowedMentions.none())
+					return
+			members[user_id] = member
+
+		fetched = await asyncio.gather(*(self._member_rank_options(member, mode) for member in members.values()))
+		options = {user_id: member_options for user_id, (member_options, _) in zip(members, fetched)}
+		problems = [problem for _, member_problems in fetched for problem in member_problems]
+		configurations = group_configurations(options, mode)
+		closest = [] if configurations else closest_configurations(options, mode)
+		message = self._format_queue(configurations, closest, members, problems, interaction.user.id)
+		await interaction.followup.send(message, allowed_mentions=discord.AllowedMentions.none())
+
+	async def _member_rank_options(self, member: discord.Member, mode: Queue) -> tuple[list[RankOption], list[str]]:
+		"""Every account/role a member could play in this queue, plus anything that went wrong fetching them."""
+		name = discord.utils.escape_markdown(member.display_name)
+		battletags = self.config.get_battletags(member.id)
+		if not battletags:
+			return [], [f"{name} has no linked Overwatch accounts (`/ow account add`)"]
+
+		results = await asyncio.gather(*(self._fetch_summary(tag) for tag in battletags))
+		accounts: dict[str, dict[str, Rank]] = {}
+		problems = []
+		for tag, (summary, error) in zip(battletags, results):
+			ranks, overridden = self._effective_ranks(member.id, tag, summary)
+			# An account with overrides still counts when OverFast can't find it, so that's not a problem.
+			if error and not overridden:
+				problems.append(f"{name}'s account `{tag}` wasn't found" if isinstance(error, PlayerNotFound) else f"Couldn't fetch {name}'s account `{tag}`")
+			if ranks:
+				accounts[to_player_id(tag)] = ranks
+
+		# Open queue only uses the open queue rank; role queue uses the rest.
+		member_options = [option for option in rank_options(accounts) if (option.role == 'open') == (mode == 'open')]
+		if not member_options and (accounts or any(summary for summary, _ in results)):
+			problems.append(f"{name} has no PC {QUEUE_NAMES[mode]} ranks, or their profile is private")
+		return member_options, problems
+
+	def _format_queue(
+		self,
+		configurations: list[GroupConfiguration],
+		closest: list[GroupConfiguration],
+		members: dict[int, discord.Member],
+		problems: list[str],
+		sender_id: int,
+	) -> str:
+		footer = '\n'.join(f'-# {problem}' for problem in problems)
+		if not configurations:
+			header = "There's no combination of accounts and roles that lets you queue together."
+			lines = []
+			if closest:
+				header += " Closest matchups:\n"
+				lines = [
+					f"{self._format_configuration(config, members)} - {config.spread} divisions apart (max {config.allowed_spread})"
+					for config in closest
+				]
+			return '\n'.join(filter(None, [header, *lines, footer]))
+
+		# The roles the person who ran the command can play across all the configurations.
+		if sender_id in members:
+			sender_roles = {config.picks[sender_id].role for config in configurations}
+			header = f"You can play {'/'.join(ROLE_NAMES[role] for role in ROLES if role in sender_roles)} in the following:\n"
+		else:
+			header = "These players can queue together in the following:\n"
+		lines = list(dict.fromkeys(self._format_configuration(config, members) for config in configurations))
+
+		# Keep within Discord's message limit. Configurations come tightest spread first,
+		# so the ones cut off are the least even.
+		budget = MESSAGE_LIMIT - len(header) - len(footer) - 40
+		shown = []
+		for i, line in enumerate(lines):
+			if len(line) + 1 > budget:
+				shown.append(f"…and {len(lines) - i} more")
+				break
+			shown.append(line)
+			budget -= len(line) + 1
+		return '\n'.join(filter(None, [header, *shown, footer]))
+
+	def _format_configuration(self, config: GroupConfiguration, members: dict[int, discord.Member]) -> str:
+		"""':tank::gold3: unusual, :damage::diamond2: Nacho', ordered tank, damage, support."""
+		order = list(members)
+		picks = sorted(config.picks.items(), key=lambda pick: (ROLES.index(pick[1].role), order.index(pick[0])))
+		return ', '.join(
+			f"{self.role_label(option.role)}{self.rank_emoji(option.rank)} {account_name(option.player_id)}"
+			for _, option in picks
+		)
+
+	@account.command(name='add', description="Link an Overwatch account to your (or another member's) Discord account")
+	@app_commands.describe(
+		battletag="The BattleTag, e.g. Name#1234 (letter case matters)",
+		member="Link it to this member instead of you",
+	)
+	async def account_add(self, interaction: discord.Interaction, battletag: str, member: discord.Member | None = None) -> None:
+		target = member or interaction.user
+		to_target = '' if target.id == interaction.user.id else f" to {target.mention}"
+		battletag = normalize_battletag(battletag)
+		await interaction.response.defer(ephemeral=True, thinking=True)
+		# Check the account exists first, since a wrongly-cased BattleTag would never resolve.
+		_, error = await self._fetch_summary(battletag)
+		if isinstance(error, PlayerNotFound):
+			await interaction.followup.send(f"Couldn't find `{battletag}`. Check the spelling and letter case.", ephemeral=True)
+			return
+		if error:
+			await interaction.followup.send("Couldn't reach the OverFast API, try again later.", ephemeral=True)
+			return
+
+		if self.config.add_battletag(target.id, battletag):
+			self.log.info(f"User '{interaction.user.name}' linked Overwatch account '{battletag}' to '{target.name}'")
+			await interaction.followup.send(f"Linked `{battletag}`{to_target}.", ephemeral=True)
+		else:
+			await interaction.followup.send(f"`{battletag}` is already linked{to_target}.", ephemeral=True)
+
+	@account.command(name='remove', description="Unlink an Overwatch account from your (or another member's) Discord account")
+	@app_commands.describe(
+		battletag="The BattleTag to unlink",
+		member="Unlink it from this member instead of you",
+	)
+	async def account_remove(self, interaction: discord.Interaction, battletag: str, member: discord.Member | None = None) -> None:
+		target = member or interaction.user
+		removed = self.config.remove_battletag(target.id, normalize_battletag(battletag))
+		if removed:
+			self.log.info(f"User '{interaction.user.name}' unlinked Overwatch account '{removed}' from '{target.name}'")
+			from_target = '' if target.id == interaction.user.id else f" from {target.mention}"
+			await interaction.response.send_message(f"Unlinked `{removed}`{from_target}.", ephemeral=True)
+		else:
+			owner = 'your account' if target.id == interaction.user.id else target.mention
+			await interaction.response.send_message(f"`{battletag}` isn't linked to {owner}.", ephemeral=True)
+
+	@account.command(name='override', description="Set a rank to use until OverFast shows a different one")
+	@app_commands.describe(
+		battletag="The linked BattleTag to set the rank for",
+		role="Which role's rank to set",
+		rank="The rank to use, e.g. Emerald 1. Leave empty to remove the override",
+		member="Set it for one of this member's accounts instead of yours",
+	)
+	async def account_override(
+		self,
+		interaction: discord.Interaction,
+		battletag: str,
+		role: Literal['tank', 'damage', 'support', 'open'],
+		rank: str | None = None,
+		member: discord.Member | None = None,
+	) -> None:
+		target = member or interaction.user
+		stored = self.config.find_battletag(target.id, normalize_battletag(battletag))
+		if stored is None:
+			owner = 'your account' if target.id == interaction.user.id else target.mention
+			await interaction.response.send_message(f"`{battletag}` isn't linked to {owner}. Link it first with `/ow account add`.", ephemeral=True)
+			return
+
+		if rank is None:
+			if self.config.clear_override(target.id, stored, role):
+				self.log.info(f"User '{interaction.user.name}' removed the {role} override for '{stored}'")
+				await interaction.response.send_message(f"Removed the {role} override for `{stored}`.", ephemeral=True)
+			else:
+				await interaction.response.send_message(f"`{stored}` has no {role} override.", ephemeral=True)
+			return
+
+		new_rank = Rank.from_name(rank)
+		if new_rank is None:
+			await interaction.response.send_message(f"`{rank}` isn't a rank, use e.g. `Emerald 1`.", ephemeral=True)
+			return
+
+		await interaction.response.defer(ephemeral=True, thinking=True)
+		# Remember what OverFast shows now so the override can end when that changes. If OverFast
+		# can't be reached there's nothing to compare against, but a missing account is fine.
+		summary, error = await self._fetch_summary(stored)
+		if error and not isinstance(error, PlayerNotFound):
+			await interaction.followup.send("Couldn't reach the OverFast API, try again later.", ephemeral=True)
+			return
+		baseline = summary.pc.roles().get(role) if summary and summary.pc else None
+		self.config.set_override(target.id, stored, role, RankOverride(new_rank, baseline))
+		self.log.info(f"User '{interaction.user.name}' set '{stored}' {role} to {new_rank} (OverFast: {baseline})")
+		until = f"OverFast's rank changes from {baseline}" if baseline else "OverFast shows a rank for it"
+		await interaction.followup.send(f"`{stored}` will count as {self.rank_emoji(new_rank)} {new_rank} for {role} until {until}.", ephemeral=True)
+
+	@account_override.autocomplete('rank')
+	async def _rank_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+		typed = current.casefold().replace(' ', '')
+		names = [str(Rank.from_value(value)) for value in range(len(DIVISIONS) * TIERS_PER_DIVISION)]
+		return [app_commands.Choice(name=name, value=name) for name in names if typed in name.casefold().replace(' ', '')][:25]
+
+	@account_override.autocomplete('battletag')
+	@account_remove.autocomplete('battletag')
+	async def _linked_battletag_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+		# Suggest the chosen member's BattleTags if one has been picked already, otherwise your own.
+		member = getattr(interaction.namespace, 'member', None)
+		tags = self.config.get_battletags(member.id if member else interaction.user.id)
+		return [app_commands.Choice(name=tag, value=tag) for tag in tags if current.casefold() in tag.casefold()][:25]
+
+	@account.command(name='list', description="List the Overwatch accounts linked to a member, with their ranks")
+	@app_commands.describe(member="Whose accounts to list (default: you)")
+	async def account_list(self, interaction: discord.Interaction, member: discord.Member | None = None) -> None:
+		target = member or interaction.user
+		tags = self.config.get_battletags(target.id)
+		if not tags:
+			await interaction.response.send_message(f"{target.display_name} has no linked Overwatch accounts.", ephemeral=True)
+			return
+		await interaction.response.defer(ephemeral=True, thinking=True)
+		lines = await asyncio.gather(*(self._account_line(target.id, tag) for tag in tags))
+		await interaction.followup.send(f"{target.display_name}'s Overwatch accounts:\n" + '\n'.join(lines), ephemeral=True)
+
+	async def _account_line(self, user_id: int, battletag: str) -> str:
+		"""'- `Name#1234`: Tank Diamond 4, Damage Emerald 1', with the user's overrides applied."""
+		summary, error = await self._fetch_summary(battletag)
+		ranks, _ = self._effective_ranks(user_id, battletag, summary)
+		if ranks:
+			shown = format_ranks(ranks)
+		elif isinstance(error, PlayerNotFound):
+			shown = "not found (letter case matters)"
+		elif error:
+			shown = "couldn't reach the OverFast API"
+		else:
+			shown = "no PC competitive ranks, the profile may be private"
+		return f"- `{battletag}`: {shown}"
 
 async def setup(bot: commands.Bot) -> None:
 	"""A hook for the bot to register the Overwatch cog.
