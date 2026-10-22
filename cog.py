@@ -10,6 +10,7 @@ from .grouping import (MAX_GROUP_SIZE, GroupConfiguration, Queue, RankOption, cl
 	rank_options)
 from .overfast import (DIVISIONS, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
 	Rank, normalize_battletag, to_player_id)
+from .blizzard import resolve_player_id
 from .store import Config, RankOverride
 
 MESSAGE_LIMIT = 2000  # Discord's max message length
@@ -96,7 +97,7 @@ class Overwatch(commands.Cog):
 
 	async def _describe_ranks(self, battletag: str, user_id: int | None = None) -> str:
 		"""An account's ranks. Given the user it's linked to, their overrides silently replace OverFast's PC ranks."""
-		summary, error = await self._fetch_summary(battletag)
+		summary, error = await self._fetch_summary(battletag, user_id)
 		ranks, _ = self._effective_ranks(user_id, battletag, summary)
 
 		lines = [f"**{battletag}**"]
@@ -107,16 +108,35 @@ class Overwatch(commands.Cog):
 			lines.append(f"Console (season {summary.console.season}): {format_ranks(roles)}")
 		if len(lines) == 1:
 			if isinstance(error, PlayerNotFound):
-				return f"**{battletag}**: not found (letter case matters)"
+				return f"**{battletag}**: profile is private"
 			if error:
 				return f"**{battletag}**: couldn't reach the OverFast API, try again later"
 			lines.append("No competitive ranks, the profile may be private")
 		return '\n'.join(lines)
 
-	async def _fetch_summary(self, battletag: str) -> tuple[PlayerSummary | None, OverfastError | None]:
-		"""An account's OverFast summary, or the error if OverFast couldn't provide it."""
+	async def _player_id(self, battletag: str, user_id: int | None = None) -> str:
+		"""What to look a BattleTag up by on OverFast: its exact Blizzard player ID, so other
+		accounts with the same name can't be picked instead.
+
+		A linked BattleTag's ID is stored the first time it's found. If Blizzard can't be asked,
+		this falls back to the BattleTag itself and lets OverFast match it.
+		"""
+		if user_id is not None and (stored := self.config.get_player_id(user_id, battletag)):
+			return stored
+		player_id = await resolve_player_id(self.session, battletag)
+		if player_id is None:
+			return to_player_id(battletag)
+		if user_id is not None and self.config.find_battletag(user_id, battletag) == battletag:
+			self.config.set_player_id(user_id, battletag, player_id)
+		return player_id
+
+	async def _fetch_summary(self, battletag: str, user_id: int | None = None) -> tuple[PlayerSummary | None, OverfastError | None]:
+		"""An account's OverFast summary, or the error if OverFast couldn't provide it.
+
+		Pass the user a BattleTag is linked to so its stored player ID is used (see _player_id).
+		"""
 		try:
-			return await self.overfast.get_player_summary(to_player_id(battletag)), None
+			return await self.overfast.get_player_summary(await self._player_id(battletag, user_id)), None
 		except PlayerNotFound as e:
 			return None, e
 		except OverfastError as e:
@@ -196,14 +216,14 @@ class Overwatch(commands.Cog):
 		if not battletags:
 			return [], [f"{name} has no linked Overwatch accounts (`/ow account add`)"]
 
-		results = await asyncio.gather(*(self._fetch_summary(tag) for tag in battletags))
+		results = await asyncio.gather(*(self._fetch_summary(tag, member.id) for tag in battletags))
 		accounts: dict[str, dict[str, Rank]] = {}
 		problems = []
 		for tag, (summary, error) in zip(battletags, results):
 			ranks, overridden = self._effective_ranks(member.id, tag, summary)
 			# An account with overrides still counts when OverFast can't find it, so that's not a problem.
 			if error and not overridden:
-				problems.append(f"{name}'s account `{tag}` wasn't found" if isinstance(error, PlayerNotFound) else f"Couldn't fetch {name}'s account `{tag}`")
+				problems.append(f"{name}'s account `{tag}` has a private profile" if isinstance(error, PlayerNotFound) else f"Couldn't fetch {name}'s account `{tag}`")
 			if ranks:
 				accounts[to_player_id(tag)] = ranks
 
@@ -272,20 +292,23 @@ class Overwatch(commands.Cog):
 		to_target = '' if target.id == interaction.user.id else f" to {target.mention}"
 		battletag = normalize_battletag(battletag)
 		await interaction.response.defer(ephemeral=True, thinking=True)
-		# Check the account exists first, since a wrongly-cased BattleTag would never resolve.
-		_, error = await self._fetch_summary(battletag)
-		if isinstance(error, PlayerNotFound):
-			await interaction.followup.send(f"Couldn't find `{battletag}`. Check the spelling and letter case.", ephemeral=True)
-			return
-		if error:
+		# OverFast can't see private profiles, so an account it can't find is still linked.
+		summary, error = await self._fetch_summary(battletag)
+		if error and not isinstance(error, PlayerNotFound):
 			await interaction.followup.send("Couldn't reach the OverFast API, try again later.", ephemeral=True)
 			return
-
-		if self.config.add_battletag(target.id, battletag):
-			self.log.info(f"User '{interaction.user.name}' linked Overwatch account '{battletag}' to '{target.name}'")
-			await interaction.followup.send(f"Linked `{battletag}`{to_target}.", ephemeral=True)
-		else:
+		if not self.config.add_battletag(target.id, battletag):
 			await interaction.followup.send(f"`{battletag}` is already linked{to_target}.", ephemeral=True)
+			return
+
+		# Remember the exact account, so later lookups can't pick another with the same name.
+		if summary is None:
+			await self._player_id(battletag, target.id)  # Looks the ID up again and stores it now it's linked
+		elif summary.player_id != to_player_id(battletag):
+			self.config.set_player_id(target.id, battletag, summary.player_id)
+		self.log.info(f"User '{interaction.user.name}' linked Overwatch account '{battletag}' to '{target.name}'")
+		private = " Its profile is private, so its ranks can't be seen. Set them with `/ow account override`." if summary is None else ""
+		await interaction.followup.send(f"Linked `{battletag}`{to_target}.{private}", ephemeral=True)
 
 	@account.command(name='remove', description="Unlink an Overwatch account from your (or another member's) Discord account")
 	@app_commands.describe(
@@ -341,7 +364,7 @@ class Overwatch(commands.Cog):
 		await interaction.response.defer(ephemeral=True, thinking=True)
 		# Remember what OverFast shows now so the override can end when that changes. If OverFast
 		# can't be reached there's nothing to compare against, but a missing account is fine.
-		summary, error = await self._fetch_summary(stored)
+		summary, error = await self._fetch_summary(stored, target.id)
 		if error and not isinstance(error, PlayerNotFound):
 			await interaction.followup.send("Couldn't reach the OverFast API, try again later.", ephemeral=True)
 			return
@@ -379,12 +402,12 @@ class Overwatch(commands.Cog):
 
 	async def _account_line(self, user_id: int, battletag: str) -> str:
 		"""'- `Name#1234`: Tank Diamond 4, Damage Emerald 1', with the user's overrides applied."""
-		summary, error = await self._fetch_summary(battletag)
+		summary, error = await self._fetch_summary(battletag, user_id)
 		ranks, _ = self._effective_ranks(user_id, battletag, summary)
 		if ranks:
 			shown = format_ranks(ranks)
 		elif isinstance(error, PlayerNotFound):
-			shown = "not found (letter case matters)"
+			shown = "profile is private"
 		elif error:
 			shown = "couldn't reach the OverFast API"
 		else:

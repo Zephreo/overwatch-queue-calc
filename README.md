@@ -27,7 +27,8 @@ nothing else needs configuring.
   `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). If none can, shows the 3 closest
   matchups and how many divisions apart they are
 - `/ow account add|remove|list [member]` - Link Overwatch accounts to your Discord account, or another member's;
-  `list` shows each account's PC ranks
+  `list` shows each account's PC ranks. Accounts OverFast can't see are still linked and shown as having a
+  private profile; set their ranks with `/ow account override`
 - `/ow account override battletag role [rank] [member]` - Use a rank instead of OverFast's for one account and role,
   until OverFast shows a different rank from when it was set. It still applies while the account isn't found or
   has no rank for that role, and is applied silently everywhere ranks are shown. Leave `rank` empty to remove it.
@@ -51,3 +52,9 @@ nothing else needs configuring.
   once uploaded with the same script.
 - Linked accounts are stored in this folder's `config.json` (gitignored), keyed by
   Discord user id so they apply in every server.
+- Exact accounts: many accounts can share a name, and Blizzard's search hides the `#1234`
+  part. So when a BattleTag is linked, `blizzard.py` asks Blizzard's career page for it and
+  reads the redirect to that account's player ID (without loading the page). The ID is stored
+  with the BattleTag and used for OverFast lookups, so another account with the same name can't
+  be picked. BattleTags linked earlier get theirs on their first lookup. If Blizzard can't be
+  reached, OverFast's own BattleTag lookup is used instead.

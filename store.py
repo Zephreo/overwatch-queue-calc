@@ -25,6 +25,7 @@ class OverrideData(TypedDict):
 
 class UserData(TypedDict):
 	battletags: list[str]  # 'Name#1234', as the user typed it (letter case matters to OverFast)
+	player_ids: NotRequired[dict[str, str]]  # BattleTag -> its exact Blizzard player ID (see blizzard.py)
 	overrides: NotRequired[dict[str, dict[str, OverrideData]]]  # BattleTag -> role -> override
 
 class ConfigFile(TypedDict):
@@ -76,6 +77,16 @@ class Config:
 		"""The user's linked BattleTag matching this one (ignoring case), as it was stored."""
 		return next((tag for tag in self.get_battletags(user_id) if tag.casefold() == battletag.casefold()), None)
 
+	def get_player_id(self, user_id: int, battletag: str) -> str | None:
+		"""The exact Blizzard player ID stored for a linked BattleTag, if it's been looked up."""
+		user = self._data['users'].get(str(user_id))
+		return user.get('player_ids', {}).get(battletag) if user else None
+
+	def set_player_id(self, user_id: int, battletag: str, player_id: str) -> None:
+		"""Stores the exact Blizzard player ID for one of the user's linked BattleTags."""
+		self._data['users'][str(user_id)].setdefault('player_ids', {})[battletag] = player_id
+		self.save()
+
 	def add_battletag(self, user_id: int, battletag: str) -> bool:
 		"""Links a BattleTag to a user. Returns False if it was already linked (ignoring case)."""
 		tags = self._data['users'].setdefault(str(user_id), UserData(battletags=[]))['battletags']
@@ -93,10 +104,11 @@ class Config:
 		for tag in user['battletags']:
 			if tag.casefold() == battletag.casefold():
 				user['battletags'].remove(tag)
-				overrides = user.get('overrides', {})
-				overrides.pop(tag, None)
-				if not overrides:
-					user.pop('overrides', None)
+				for key in ('player_ids', 'overrides'):
+					per_tag = user.get(key, {})
+					per_tag.pop(tag, None)
+					if not per_tag:
+						user.pop(key, None)
 				if not user['battletags']:
 					del self._data['users'][str(user_id)]
 				self.save()
