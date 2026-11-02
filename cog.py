@@ -250,7 +250,10 @@ class Overwatch(commands.Cog):
 				problems.append(f"You have no PC {ROLE_NAMES[prefer]} rank on any linked account")
 		configurations = group_configurations(options, mode)
 		closest = [] if configurations else closest_configurations(options, mode)
-		message = self._format_queue(configurations, closest, members, problems, interaction.user.id, prefer)
+		# A voice channel's chat opens in a narrow panel beside the call, so lines there are fitted
+		# to it. Other channels are wide enough for each result on one line.
+		in_voice = getattr(interaction.channel, 'type', None) in (discord.ChannelType.voice, discord.ChannelType.stage_voice)
+		message = self._format_queue(configurations, closest, members, problems, interaction.user.id, prefer, CHAT_WIDTH if in_voice else None)
 		await interaction.followup.send(message, allowed_mentions=discord.AllowedMentions.none())
 
 	async def _member_rank_options(self, member: discord.Member, mode: Queue) -> tuple[list[RankOption], list[str]]:
@@ -285,7 +288,9 @@ class Overwatch(commands.Cog):
 		problems: list[str],
 		sender_id: int,
 		prefer: PreferredRole | None = None,
+		max_width: float | None = None,
 	) -> str:
+		"""The /ow queue reply. Results are broken into lines no wider than max_width px (see _wrap_picks)."""
 		footer = '\n'.join(f'-# {problem}' for problem in problems)
 		if not configurations:
 			as_role = f" while you play {ROLE_NAMES[prefer]}" if prefer else ""
@@ -293,7 +298,9 @@ class Overwatch(commands.Cog):
 			if not closest:
 				return '\n'.join(filter(None, [header, footer]))
 			results = [
-				self._wrap_picks(self._configuration_picks(config, members), f"{config.spread} divisions apart (max {config.allowed_spread})")
+				self._wrap_picks(
+					self._configuration_picks(config, members), max_width,
+					f"{config.spread} divisions apart (max {config.allowed_spread})")
 				for config in closest
 			]
 			return self._join_results(header + " Closest matchups:\n", results, footer)
@@ -305,7 +312,7 @@ class Overwatch(commands.Cog):
 		else:
 			header = "These players can queue together in the following:\n"
 		unique = dict.fromkeys(tuple(self._configuration_picks(config, members)) for config in configurations)
-		return self._join_results(header, [self._wrap_picks(list(picks)) for picks in unique], footer)
+		return self._join_results(header, [self._wrap_picks(list(picks), max_width) for picks in unique], footer)
 
 	def _join_results(self, header: str, results: list[list[str]], footer: str) -> str:
 		"""The header, each result's lines, then the footer. Results get a blank line between
@@ -324,20 +331,24 @@ class Overwatch(commands.Cog):
 			budget -= len(block) + len(separator)
 		return '\n'.join(filter(None, [header, separator.join(shown), footer]))
 
-	def _wrap_picks(self, picks: list[str], note: str = '') -> list[str]:
+	def _wrap_picks(self, picks: list[str], max_width: float | None = None, note: str = '') -> list[str]:
 		"""A result's picks joined by spaces, starting a new line between picks whenever the next
-		wouldn't fit in Discord's chat column, so Discord never wraps a pick in the middle.
+		would make the line wider than max_width px, so Discord never wraps a pick in the middle.
+		With no max_width it's all one line.
 
 		'note' goes after the last pick, or on its own line if it doesn't fit there.
 		"""
+		def fits(line: str) -> bool:
+			return max_width is None or line_width(line) <= max_width
+
 		lines: list[str] = []
 		for pick in picks:
-			if lines and line_width(f"{lines[-1]} {pick}") <= CHAT_WIDTH:
+			if lines and fits(f"{lines[-1]} {pick}"):
 				lines[-1] += f" {pick}"
 			else:
 				lines.append(pick)
 		if note:
-			if lines and line_width(f"{lines[-1]} - {note}") <= CHAT_WIDTH:
+			if lines and fits(f"{lines[-1]} - {note}"):
 				lines[-1] += f" - {note}"
 			else:
 				lines.append(note)  # No leading '- ', which would make it a list item

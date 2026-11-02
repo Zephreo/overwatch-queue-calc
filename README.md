@@ -27,8 +27,9 @@ nothing else needs configuring.
   `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or
   `support`, role queue only) shows only the groups where you play that role, and adds you to the group if you
   didn't mention yourself. `prefer: open` is the same as `mode: open`. If none can, shows the 3 closest matchups and how many divisions
-  apart they are. Results too wide for Discord's chat column are broken between picks (using the host's
-  `text_width`), with a blank line between results whenever any takes more than one line
+  apart they are. In a voice (or stage) channel's chat, which opens in a narrow panel, results too wide for
+  it are broken between picks (using the host's `text_width`), with a blank line between results whenever
+  any takes more than one line. Elsewhere each result is one line
 - `/ow account add|remove|list [member]` - Link Overwatch accounts to your Discord account, or another member's;
   `list` shows each account's PC ranks. Accounts OverFast can't see are still linked and shown as having a
   private profile; set their ranks with `/ow account override`
