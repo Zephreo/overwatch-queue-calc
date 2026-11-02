@@ -325,14 +325,13 @@ class Overwatch(commands.Cog):
 		return '\n'.join(filter(None, [header, separator.join(shown), footer]))
 
 	def _wrap_picks(self, picks: list[str], note: str = '') -> list[str]:
-		"""A result's picks joined by commas, starting a new line between picks whenever the next
+		"""A result's picks joined by spaces, starting a new line between picks whenever the next
 		wouldn't fit in Discord's chat column, so Discord never wraps a pick in the middle.
 
 		'note' goes after the last pick, or on its own line if it doesn't fit there.
 		"""
 		lines: list[str] = []
-		for i, pick in enumerate(picks):
-			pick += ',' if i < len(picks) - 1 else ''
+		for pick in picks:
 			if lines and line_width(f"{lines[-1]} {pick}") <= CHAT_WIDTH:
 				lines[-1] += f" {pick}"
 			else:
