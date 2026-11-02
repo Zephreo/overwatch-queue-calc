@@ -6,6 +6,7 @@ import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
+from text_width import CHAT_WIDTH, line_width  # The host's, in status-updater/text_width/
 from .grouping import (MAX_GROUP_SIZE, GroupConfiguration, Queue, RankOption, closest_configurations, group_configurations,
 	rank_options)
 from .overfast import (DIVISIONS, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
@@ -18,10 +19,17 @@ MENTION = re.compile(r'<@!?(\d+)>')
 ROLE_LETTERS = {'tank': 'T', 'damage': 'D', 'support': 'S', 'open': 'O'}
 ROLE_NAMES = {'tank': 'Tank', 'damage': 'Damage', 'support': 'Support', 'open': 'Open Queue'}
 QUEUE_NAMES = {'role': 'role queue', 'open': 'open queue'}
+PreferredRole = Literal['tank', 'damage', 'support', 'open']  # 'open' is the same as mode 'open'
 
-def format_ranks(ranks: dict[str, Rank]) -> str:
-	"""'Tank Diamond 4, Damage Emerald 1'."""
-	return ', '.join(f"{role.title()} {rank}" for role, rank in ranks.items())
+def join_within_limit(blocks: list[str], separator: str = '\n\n') -> list[str]:
+	"""Joins blocks of text into as few messages as fit Discord's length limit, keeping each block whole."""
+	messages: list[str] = []
+	for block in blocks:
+		if messages and len(messages[-1]) + len(separator) + len(block) <= MESSAGE_LIMIT:
+			messages[-1] += separator + block
+		else:
+			messages.append(block)
+	return messages
 
 def account_name(player_id: str) -> str:
 	"""'Name-1234' -> 'Name'."""
@@ -69,6 +77,14 @@ class Overwatch(commands.Cog):
 		name = f'{rank.division}{rank.tier}'
 		return self.app_emojis.get(name, f':{name}:')
 
+	def _format_ranks(self, ranks: dict[str, Rank]) -> str:
+		"""':tank::diamond: Diamond 4, :damage::emerald: Emerald 1', or 'Tank Diamond 4, ...' without the emojis."""
+		def describe(role: str, rank: Rank) -> str:
+			icons = self.app_emojis.get(role, '') + self.app_emojis.get(rank.division, '')
+			label = str(rank) if role in self.app_emojis else f"{role.title()} {rank}"
+			return f"{icons} {label}" if icons else label
+		return ', '.join(describe(role, rank) for role, rank in ranks.items())
+
 	def role_label(self, role: str) -> str:
 		"""The role's application emoji (see assets/upload_emojis.py), or 'T: ' etc. if it's missing."""
 		return self.app_emojis.get(role, f'{ROLE_LETTERS[role]}: ')
@@ -92,27 +108,36 @@ class Overwatch(commands.Cog):
 
 		await interaction.response.defer(thinking=True)
 		blocks = await asyncio.gather(*(self._describe_ranks(tag, user_id) for tag, user_id in lookups))
-		# The BattleTag is user input, so never let it ping anyone.
-		await interaction.followup.send('\n\n'.join(blocks), allowed_mentions=discord.AllowedMentions.none())
+		for message in join_within_limit(blocks):
+			# The BattleTag is user input, so never let it ping anyone.
+			await interaction.followup.send(message, allowed_mentions=discord.AllowedMentions.none())
 
 	async def _describe_ranks(self, battletag: str, user_id: int | None = None) -> str:
-		"""An account's ranks. Given the user it's linked to, their overrides silently replace OverFast's PC ranks."""
+		"""An account's ranks, e.g.
+
+			**Nacho#12476** (Season 25)
+			:tank::diamond: Diamond 1, :damage::master: Master 4
+
+		Given the user it's linked to, their overrides silently replace OverFast's PC ranks.
+		"""
 		summary, error = await self._fetch_summary(battletag, user_id)
 		ranks, _ = self._effective_ranks(user_id, battletag, summary)
 
-		lines = [f"**{battletag}**"]
+		lines = []
+		season = ""
 		if ranks:
-			season = f" (season {summary.pc.season})" if summary and summary.pc else ""
-			lines.append(f"PC{season}: {format_ranks(ranks)}")
+			lines.append(self._format_ranks(ranks))
+			if summary and summary.pc and summary.pc.season:
+				season = f" (Season {summary.pc.season})"
 		if summary and summary.console and (roles := summary.console.roles()):
-			lines.append(f"Console (season {summary.console.season}): {format_ranks(roles)}")
-		if len(lines) == 1:
-			if isinstance(error, PlayerNotFound):
-				return f"**{battletag}**: profile is private"
-			if error:
-				return f"**{battletag}**: couldn't reach the OverFast API, try again later"
-			lines.append("No competitive ranks, the profile may be private")
-		return '\n'.join(lines)
+			lines.append(f"Console (Season {summary.console.season}): {self._format_ranks(roles)}")
+		if lines:
+			return '\n'.join([f"**{battletag}**{season}", *lines])
+		if isinstance(error, PlayerNotFound):
+			return f"**{battletag}**: profile is private"
+		if error:
+			return f"**{battletag}**: couldn't reach the OverFast API, try again later"
+		return f"**{battletag}**: no competitive ranks, the profile may be private"
 
 	async def _player_id(self, battletag: str, user_id: int | None = None) -> str:
 		"""What to look a BattleTag up by on OverFast: its exact Blizzard player ID, so other
@@ -165,19 +190,24 @@ class Overwatch(commands.Cog):
 	@app_commands.describe(
 		players="The players to queue with, as mentions, e.g. @Alex @Alphacow",
 		mode="Role queue (5v5, the default) or open queue (6v6)",
+		prefer="Only show groups where you play this role (adds you if not mentioned). Open = open queue",
 	)
-	async def queue(self, interaction: discord.Interaction, players: str, mode: Queue = 'role') -> None:
-		await self._queue(interaction, players, mode)
+	async def queue(self, interaction: discord.Interaction, players: str, mode: Queue = 'role', prefer: PreferredRole | None = None) -> None:
+		await self._queue(interaction, players, mode, prefer)
 
 	@group.command(name='q', description="Show which accounts and roles let these players queue together")
 	@app_commands.describe(
 		players="The players to queue with, as mentions, e.g. @Alex @Alphacow",
 		mode="Role queue (5v5, the default) or open queue (6v6)",
+		prefer="Only show groups where you play this role (adds you if not mentioned). Open = open queue",
 	)
-	async def q(self, interaction: discord.Interaction, players: str, mode: Queue = 'role') -> None:
-		await self._queue(interaction, players, mode)
+	async def q(self, interaction: discord.Interaction, players: str, mode: Queue = 'role', prefer: PreferredRole | None = None) -> None:
+		await self._queue(interaction, players, mode, prefer)
 
-	async def _queue(self, interaction: discord.Interaction, players: str, mode: Queue) -> None:
+	async def _queue(self, interaction: discord.Interaction, players: str, mode: Queue, prefer: PreferredRole | None) -> None:
+		if prefer == 'open':
+			# Open queue has no fixed roles, so preferring open just means open queue.
+			mode, prefer = 'open', None
 		if interaction.guild is None:
 			await interaction.response.send_message("Use this in a server.", ephemeral=True)
 			return
@@ -185,8 +215,16 @@ class Overwatch(commands.Cog):
 		if not user_ids:
 			await interaction.response.send_message("Mention the players to queue with, e.g. `@Alex @Alphacow`.", ephemeral=True)
 			return
+		if prefer and mode == 'open':
+			await interaction.response.send_message("`prefer` only works in role queue, open queue has no fixed roles.", ephemeral=True)
+			return
+		added_sender = bool(prefer) and interaction.user.id not in user_ids
+		if added_sender:
+			# Preferring a role means you're playing, so you're in the group without mentioning yourself.
+			user_ids.insert(0, interaction.user.id)
 		if len(user_ids) > MAX_GROUP_SIZE[mode]:
-			await interaction.response.send_message(f"{QUEUE_NAMES[mode].capitalize()} groups can have at most {MAX_GROUP_SIZE[mode]} players.", ephemeral=True)
+			including = ", including you" if added_sender else ""
+			await interaction.response.send_message(f"{QUEUE_NAMES[mode].capitalize()} groups can have at most {MAX_GROUP_SIZE[mode]} players{including}.", ephemeral=True)
 			return
 
 		await interaction.response.defer(thinking=True)
@@ -204,9 +242,15 @@ class Overwatch(commands.Cog):
 		fetched = await asyncio.gather(*(self._member_rank_options(member, mode) for member in members.values()))
 		options = {user_id: member_options for user_id, (member_options, _) in zip(members, fetched)}
 		problems = [problem for _, member_problems in fetched for problem in member_problems]
+		if prefer:
+			# Only the sender's picks in that role, so the closest matchups keep them in it too.
+			sender_options = options[interaction.user.id]
+			options[interaction.user.id] = [option for option in sender_options if option.role == prefer]
+			if sender_options and not options[interaction.user.id]:
+				problems.append(f"You have no PC {ROLE_NAMES[prefer]} rank on any linked account")
 		configurations = group_configurations(options, mode)
 		closest = [] if configurations else closest_configurations(options, mode)
-		message = self._format_queue(configurations, closest, members, problems, interaction.user.id)
+		message = self._format_queue(configurations, closest, members, problems, interaction.user.id, prefer)
 		await interaction.followup.send(message, allowed_mentions=discord.AllowedMentions.none())
 
 	async def _member_rank_options(self, member: discord.Member, mode: Queue) -> tuple[list[RankOption], list[str]]:
@@ -240,18 +284,19 @@ class Overwatch(commands.Cog):
 		members: dict[int, discord.Member],
 		problems: list[str],
 		sender_id: int,
+		prefer: PreferredRole | None = None,
 	) -> str:
 		footer = '\n'.join(f'-# {problem}' for problem in problems)
 		if not configurations:
-			header = "There's no combination of accounts and roles that lets you queue together."
-			lines = []
-			if closest:
-				header += " Closest matchups:\n"
-				lines = [
-					f"{self._format_configuration(config, members)} - {config.spread} divisions apart (max {config.allowed_spread})"
-					for config in closest
-				]
-			return '\n'.join(filter(None, [header, *lines, footer]))
+			as_role = f" while you play {ROLE_NAMES[prefer]}" if prefer else ""
+			header = f"There's no combination of accounts and roles that lets you queue together{as_role}."
+			if not closest:
+				return '\n'.join(filter(None, [header, footer]))
+			results = [
+				self._wrap_picks(self._configuration_picks(config, members), f"{config.spread} divisions apart (max {config.allowed_spread})")
+				for config in closest
+			]
+			return self._join_results(header + " Closest matchups:\n", results, footer)
 
 		# The roles the person who ran the command can play across all the configurations.
 		if sender_id in members:
@@ -259,28 +304,51 @@ class Overwatch(commands.Cog):
 			header = f"You can play {'/'.join(ROLE_NAMES[role] for role in ROLES if role in sender_roles)} in the following:\n"
 		else:
 			header = "These players can queue together in the following:\n"
-		lines = list(dict.fromkeys(self._format_configuration(config, members) for config in configurations))
+		unique = dict.fromkeys(tuple(self._configuration_picks(config, members)) for config in configurations)
+		return self._join_results(header, [self._wrap_picks(list(picks)) for picks in unique], footer)
 
-		# Keep within Discord's message limit. Configurations come tightest spread first,
+	def _join_results(self, header: str, results: list[list[str]], footer: str) -> str:
+		"""The header, each result's lines, then the footer. Results get a blank line between
+		them when any takes more than one line, so it's clear where each starts."""
+		separator = '\n\n' if any(len(lines) > 1 for lines in results) else '\n'
+		blocks = ['\n'.join(lines) for lines in results]
+		# Keep within Discord's message limit. Results come tightest spread first,
 		# so the ones cut off are the least even.
 		budget = MESSAGE_LIMIT - len(header) - len(footer) - 40
 		shown = []
-		for i, line in enumerate(lines):
-			if len(line) + 1 > budget:
-				shown.append(f"…and {len(lines) - i} more")
+		for i, block in enumerate(blocks):
+			if len(block) + len(separator) > budget:
+				shown.append(f"…and {len(blocks) - i} more")
 				break
-			shown.append(line)
-			budget -= len(line) + 1
-		return '\n'.join(filter(None, [header, *shown, footer]))
+			shown.append(block)
+			budget -= len(block) + len(separator)
+		return '\n'.join(filter(None, [header, separator.join(shown), footer]))
 
-	def _format_configuration(self, config: GroupConfiguration, members: dict[int, discord.Member]) -> str:
-		"""':tank::gold3: unusual, :damage::diamond2: Nacho', ordered tank, damage, support."""
+	def _wrap_picks(self, picks: list[str], note: str = '') -> list[str]:
+		"""A result's picks joined by commas, starting a new line between picks whenever the next
+		wouldn't fit in Discord's chat column, so Discord never wraps a pick in the middle.
+
+		'note' goes after the last pick, or on its own line if it doesn't fit there.
+		"""
+		lines: list[str] = []
+		for i, pick in enumerate(picks):
+			pick += ',' if i < len(picks) - 1 else ''
+			if lines and line_width(f"{lines[-1]} {pick}") <= CHAT_WIDTH:
+				lines[-1] += f" {pick}"
+			else:
+				lines.append(pick)
+		if note:
+			if lines and line_width(f"{lines[-1]} - {note}") <= CHAT_WIDTH:
+				lines[-1] += f" - {note}"
+			else:
+				lines.append(note)  # No leading '- ', which would make it a list item
+		return lines
+
+	def _configuration_picks(self, config: GroupConfiguration, members: dict[int, discord.Member]) -> list[str]:
+		"""[':tank::gold3: unusual', ':damage::diamond2: Nacho'], ordered tank, damage, support."""
 		order = list(members)
 		picks = sorted(config.picks.items(), key=lambda pick: (ROLES.index(pick[1].role), order.index(pick[0])))
-		return ', '.join(
-			f"{self.role_label(option.role)}{self.rank_emoji(option.rank)} {account_name(option.player_id)}"
-			for _, option in picks
-		)
+		return [f"{self.role_label(option.role)}{self.rank_emoji(option.rank)} {account_name(option.player_id)}" for _, option in picks]
 
 	@account.command(name='add', description="Link an Overwatch account to your (or another member's) Discord account")
 	@app_commands.describe(
@@ -397,22 +465,10 @@ class Overwatch(commands.Cog):
 			await interaction.response.send_message(f"{target.display_name} has no linked Overwatch accounts.", ephemeral=True)
 			return
 		await interaction.response.defer(ephemeral=True, thinking=True)
-		lines = await asyncio.gather(*(self._account_line(target.id, tag) for tag in tags))
-		await interaction.followup.send(f"{target.display_name}'s Overwatch accounts:\n" + '\n'.join(lines), ephemeral=True)
-
-	async def _account_line(self, user_id: int, battletag: str) -> str:
-		"""'- `Name#1234`: Tank Diamond 4, Damage Emerald 1', with the user's overrides applied."""
-		summary, error = await self._fetch_summary(battletag, user_id)
-		ranks, _ = self._effective_ranks(user_id, battletag, summary)
-		if ranks:
-			shown = format_ranks(ranks)
-		elif isinstance(error, PlayerNotFound):
-			shown = "profile is private"
-		elif error:
-			shown = "couldn't reach the OverFast API"
-		else:
-			shown = "no PC competitive ranks, the profile may be private"
-		return f"- `{battletag}`: {shown}"
+		blocks = await asyncio.gather(*(self._describe_ranks(tag, target.id) for tag in tags))
+		blocks[0] = f"{target.display_name}'s Overwatch accounts:\n{blocks[0]}"
+		for message in join_within_limit(blocks):
+			await interaction.followup.send(message, ephemeral=True)
 
 async def setup(bot: commands.Bot) -> None:
 	"""A hook for the bot to register the Overwatch cog.

@@ -23,9 +23,12 @@ nothing else needs configuring.
 ## Commands
 
 - `/ow rank [battletag] [member]` - Competitive ranks for a BattleTag, or for a member's linked accounts (default: you)
-- `/ow q|queue players [mode]` - Which linked accounts and roles let the mentioned players (e.g. `@Alex @Alphacow`) queue together.
-  `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). If none can, shows the 3 closest
-  matchups and how many divisions apart they are
+- `/ow q|queue players [mode] [prefer]` - Which linked accounts and roles let the mentioned players (e.g. `@Alex @Alphacow`) queue together.
+  `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or
+  `support`, role queue only) shows only the groups where you play that role, and adds you to the group if you
+  didn't mention yourself. `prefer: open` is the same as `mode: open`. If none can, shows the 3 closest matchups and how many divisions
+  apart they are. Results too wide for Discord's chat column are broken between picks (using the host's
+  `text_width`), with a blank line between results whenever any takes more than one line
 - `/ow account add|remove|list [member]` - Link Overwatch accounts to your Discord account, or another member's;
   `list` shows each account's PC ranks. Accounts OverFast can't see are still linked and shown as having a
   private profile; set their ranks with `/ow account override`
@@ -40,11 +43,13 @@ nothing else needs configuring.
   `overfast.py` is a Python port of the rank parts of its `OverfastClient.java`.
   `Rank.value` maps a rank to 0 (Bronze 5) to 44 (Champion 1) for calculations.
 - `grouping.py` works out which account/role picks let a set of players queue together,
-  using the rank-spread limits for the group's highest rank. Role queue: 7 divisions for Emerald
-  or below, 6 for Diamond, 4 for Master, 3 for Grandmaster, 2 for Champion. Open queue: 10 below
-  Master, 7 for Master, 3 for Grandmaster, 2 for Champion. Used by `/ow queue`.
-- Rank emojis: `assets/build_rank_emojis.py` builds one per rank (e.g. `diamond2`) from
-  Blizzard's icons in `assets/ranks/`, and `assets/upload_emojis.py` uploads them as
+  using the rank-spread limits for the group's highest rank. Role queue: 7 divisions for Platinum
+  or below, 6 for Emerald and Diamond, 4 for Master, 3 for Grandmaster, 2 for Champion. Open queue:
+  10 below Master, 7 for Master, 3 for Grandmaster, 2 for Champion. Used by `/ow queue`.
+  `RANK_RULES.md` records the in-game examples the limits are worked out from.
+- Rank emojis: `assets/build_rank_emojis.py` builds one per rank (e.g. `diamond2`, used by
+  `/ow queue`) and one per division without a number (e.g. `diamond`, used by `/ow rank` and
+  `/ow account list`) from Blizzard's icons in `assets/ranks/`, and `assets/upload_emojis.py` uploads them as
   the bot's application emojis (`--replace` after a rebuild). The cog looks them up by
   name when it loads, falling back to `:diamond2:` text if one is missing.
 - Role emojis: `assets/build_role_emojis.py` builds `tank`, `damage`, `support` and `open`
