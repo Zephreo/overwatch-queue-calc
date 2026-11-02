@@ -1,0 +1,66 @@
+# Rank range rules
+
+What `grouping.py` uses to decide whether a group can queue together, and the
+in-game examples the rules are worked out from. When a group can or can't queue
+in a way the bot didn't expect, add it as an example below and adjust
+`SPREAD_LIMITS` in `grouping.py` to match.
+
+Ranks are counted in divisions (`Rank.value`): Bronze 5 = 0, Bronze 4 = 1, ...
+Gold 1 = 14, Platinum 5 = 15, ... Champion 1 = 44. A group's **gap** is its highest
+rank minus its lowest, and the most it's allowed (inclusive) depends on its
+**highest** rank.
+
+| Division    | 5  | 4  | 3  | 2  | 1  |
+|-------------|----|----|----|----|----|
+| Bronze      | 0  | 1  | 2  | 3  | 4  |
+| Silver      | 5  | 6  | 7  | 8  | 9  |
+| Gold        | 10 | 11 | 12 | 13 | 14 |
+| Platinum    | 15 | 16 | 17 | 18 | 19 |
+| Emerald     | 20 | 21 | 22 | 23 | 24 |
+| Diamond     | 25 | 26 | 27 | 28 | 29 |
+| Master      | 30 | 31 | 32 | 33 | 34 |
+| Grandmaster | 35 | 36 | 37 | 38 | 39 |
+| Champion    | 40 | 41 | 42 | 43 | 44 |
+
+## Current rules
+
+| Highest rank      | Role queue (5v5) | Open queue (6v6) |
+|-------------------|------------------|------------------|
+| Platinum or below | 7                | 10               |
+| Emerald           | 6                | 10               |
+| Diamond           | 6                | 10               |
+| Master            | 4                | 7                |
+| Grandmaster       | 3                | 3                |
+| Champion          | 2                | 2                |
+
+Role queue groups have at most 5 players (1 tank, 2 damage, 2 support) and use
+each player's rank in the role they play. Open queue groups have at most 6 and use
+open queue ranks.
+
+Where the numbers come from:
+
+- **Original table:** role queue 6 below Master, 4 Master, 3 Grandmaster,
+  2 Champion; open queue 10 below Master, 7 Master, 3 Grandmaster, 2 Champion.
+- **Platinum or below is 7 (role queue):** set by hand. First it was "Emerald or
+  below is 7", then narrowed to Platinum after example 1. Not confirmed by an
+  example yet.
+- **Emerald is 6 (role queue):** example 1 shows it's less than 7.
+
+Unknowns worth testing: whether Platinum really allows 7, and whether any of the
+Diamond and above limits are wrong.
+
+## Examples
+
+### 1. Role queue: couldn't queue (2026-11-01)
+
+| Role    | Account      | Rank       | Value |
+|---------|--------------|------------|-------|
+| Tank    | Zephreo      | Platinum 1 | 19    |
+| Damage  | Abran        | Platinum 1 | 19    |
+| Damage  | FIZZGIZZ     | Platinum 4 | 16    |
+| Support | IsoBlackJack | Emerald 5  | 20    |
+| Support | ItsHighNoon  | Emerald 2  | 23    |
+
+Highest Emerald 2 (23), lowest Platinum 4 (16): **gap 7**. The game refused it,
+so a group topped by Emerald allows less than 7. The rule was "Emerald or below
+is 7", which said this group could queue; it became "Platinum or below is 7".
