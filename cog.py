@@ -204,6 +204,11 @@ class Overwatch(commands.Cog):
 	async def q(self, interaction: discord.Interaction, players: str, mode: Queue = 'role', prefer: PreferredRole | None = None) -> None:
 		await self._queue(interaction, players, mode, prefer)
 
+	@group.command(name='oq', description="Show which accounts let these players open queue together")
+	@app_commands.describe(players="The players to queue with, as mentions, e.g. @Alex @Alphacow")
+	async def oq(self, interaction: discord.Interaction, players: str) -> None:
+		await self._queue(interaction, players, 'open', None)
+
 	async def _queue(self, interaction: discord.Interaction, players: str, mode: Queue, prefer: PreferredRole | None) -> None:
 		if prefer == 'open':
 			# Open queue has no fixed roles, so preferring open just means open queue.

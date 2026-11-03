@@ -30,6 +30,7 @@ nothing else needs configuring.
   apart they are. In a voice (or stage) channel's chat, which opens in a narrow panel, results too wide for
   it are broken between picks (using the host's `text_width`), with a blank line between results whenever
   any takes more than one line. Elsewhere each result is one line
+- `/ow oq players` - `/ow q` in open queue, with no `mode` or `prefer`
 - `/ow account add|remove|list [member]` - Link Overwatch accounts to your Discord account, or another member's;
   `list` shows each account's PC ranks. Accounts OverFast can't see are still linked and shown as having a
   private profile; set their ranks with `/ow account override`
