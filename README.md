@@ -22,6 +22,11 @@ nothing else needs configuring.
 
 ## Commands
 
+They work in servers, DMs and group DMs, including where only the user installed the bot (the host allows
+user installs). Outside servers the bot is in, `/ow q` looks mentioned players up as Discord users, so it shows
+their global display names. `/ow account add|remove|override` change things, so only the host's admins
+(`ADMIN_USER_IDS`) can run them.
+
 - `/ow rank [battletag] [member]` - Competitive ranks for a BattleTag, or for a member's linked accounts (default: you)
 - `/ow q|queue players [mode] [prefer]` - Which linked accounts and roles let the mentioned players (e.g. `@Alex @Alphacow`) queue together.
   `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or

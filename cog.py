@@ -8,7 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from text_width import CHAT_WIDTH, line_width  # The host's, in status-updater/text_width/
-from util import ephemeral  # The host's util.py
+from util import admins_only, ephemeral  # The host's util.py
 from .grouping import (MAX_GROUP_SIZE, GroupConfiguration, Queue, RankOption, closest_configurations, group_configurations,
 	rank_options)
 from .overfast import (DIVISIONS, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
@@ -103,7 +103,7 @@ class Overwatch(commands.Cog):
 		battletag="BattleTag to look up, e.g. Name#1234 (letter case matters)",
 		member="Show this member's linked accounts instead (default: you)",
 	)
-	async def rank(self, interaction: discord.Interaction, battletag: str | None = None, member: discord.Member | None = None) -> None:
+	async def rank(self, interaction: discord.Interaction, battletag: str | None = None, member: discord.User | None = None) -> None:
 		if battletag:
 			lookups = [(normalize_battletag(battletag), None)]
 		else:
@@ -226,9 +226,6 @@ class Overwatch(commands.Cog):
 		if prefer == 'open':
 			# Open queue has no fixed roles, so preferring open just means open queue.
 			mode, prefer = 'open', None
-		if interaction.guild is None:
-			await interaction.response.send_message("Use this in a server.", ephemeral=ephemeral(interaction))
-			return
 		user_ids = list(dict.fromkeys(int(user_id) for user_id in MENTION.findall(players)))
 		if not user_ids:
 			await interaction.response.send_message("Mention the players to queue with, e.g. `@Alex @Alphacow`.", ephemeral=ephemeral(interaction))
@@ -246,16 +243,20 @@ class Overwatch(commands.Cog):
 			return
 
 		await interaction.response.defer(thinking=True)
-		members: dict[int, discord.Member] = {}
+		# In a server the bot is in, players are looked up as members, for their server nicknames.
+		# Anywhere else (DMs, or a server only the user installed the bot in) they're looked up as users.
+		guild = self.bot.get_guild(interaction.guild_id) if interaction.guild_id else None
+		members: dict[int, discord.User | discord.Member] = {}
 		for user_id in user_ids:
-			member = interaction.guild.get_member(user_id)
-			if member is None:
-				try:
-					member = await interaction.guild.fetch_member(user_id)
-				except discord.NotFound:
-					await interaction.followup.send(f"<@{user_id}> isn't in this server.", allowed_mentions=discord.AllowedMentions.none())
-					return
-			members[user_id] = member
+			try:
+				if guild:
+					members[user_id] = guild.get_member(user_id) or await guild.fetch_member(user_id)
+				else:
+					members[user_id] = self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
+			except discord.NotFound:
+				missing = "isn't in this server" if guild else "isn't a Discord user"
+				await interaction.followup.send(f"<@{user_id}> {missing}.", allowed_mentions=discord.AllowedMentions.none())
+				return
 
 		fetched = await asyncio.gather(*(self._member_rank_options(member, mode) for member in members.values()))
 		options = {user_id: member_options for user_id, (member_options, _) in zip(members, fetched)}
@@ -274,7 +275,7 @@ class Overwatch(commands.Cog):
 		message = self._format_queue(configurations, closest, members, problems, interaction.user.id, prefer, CHAT_WIDTH if in_voice else None)
 		await interaction.followup.send(message, allowed_mentions=discord.AllowedMentions.none())
 
-	async def _member_rank_options(self, member: discord.Member, mode: Queue) -> tuple[list[RankOption], list[str]]:
+	async def _member_rank_options(self, member: discord.User | discord.Member, mode: Queue) -> tuple[list[RankOption], list[str]]:
 		"""Every account/role a member could play in this queue, plus anything that went wrong fetching them."""
 		name = discord.utils.escape_markdown(member.display_name)
 		battletags = self.config.get_battletags(member.id)
@@ -302,7 +303,7 @@ class Overwatch(commands.Cog):
 		self,
 		configurations: list[GroupConfiguration],
 		closest: list[GroupConfiguration],
-		members: dict[int, discord.Member],
+		members: dict[int, discord.User | discord.Member],
 		problems: list[str],
 		sender_id: int,
 		prefer: PreferredRole | None = None,
@@ -372,18 +373,19 @@ class Overwatch(commands.Cog):
 				lines.append(note)  # No leading '- ', which would make it a list item
 		return lines
 
-	def _configuration_picks(self, config: GroupConfiguration, members: dict[int, discord.Member]) -> list[str]:
+	def _configuration_picks(self, config: GroupConfiguration, members: dict[int, discord.User | discord.Member]) -> list[str]:
 		"""[':tank::gold3: unusual', ':damage::diamond2: Nacho'], ordered tank, damage, support."""
 		order = list(members)
 		picks = sorted(config.picks.items(), key=lambda pick: (ROLES.index(pick[1].role), order.index(pick[0])))
 		return [f"{self.role_label(option.role)}{self.rank_emoji(option.rank)} {account_name(option.player_id)}" for _, option in picks]
 
 	@account.command(name='add', description="Link an Overwatch account to your (or another member's) Discord account")
+	@admins_only()
 	@app_commands.describe(
 		battletag="The BattleTag, e.g. Name#1234 (letter case matters)",
 		member="Link it to this member instead of you",
 	)
-	async def account_add(self, interaction: discord.Interaction, battletag: str, member: discord.Member | None = None) -> None:
+	async def account_add(self, interaction: discord.Interaction, battletag: str, member: discord.User | None = None) -> None:
 		target = member or interaction.user
 		to_target = '' if target.id == interaction.user.id else f" to {target.mention}"
 		battletag = normalize_battletag(battletag)
@@ -407,11 +409,12 @@ class Overwatch(commands.Cog):
 		await interaction.followup.send(f"Linked `{battletag}`{to_target}.{private}", ephemeral=ephemeral(interaction))
 
 	@account.command(name='remove', description="Unlink an Overwatch account from your (or another member's) Discord account")
+	@admins_only()
 	@app_commands.describe(
 		battletag="The BattleTag to unlink",
 		member="Unlink it from this member instead of you",
 	)
-	async def account_remove(self, interaction: discord.Interaction, battletag: str, member: discord.Member | None = None) -> None:
+	async def account_remove(self, interaction: discord.Interaction, battletag: str, member: discord.User | None = None) -> None:
 		target = member or interaction.user
 		removed = self.config.remove_battletag(target.id, normalize_battletag(battletag))
 		if removed:
@@ -423,6 +426,7 @@ class Overwatch(commands.Cog):
 			await interaction.response.send_message(f"`{battletag}` isn't linked to {owner}.", ephemeral=ephemeral(interaction))
 
 	@account.command(name='override', description="Set a rank to use until OverFast shows a different one")
+	@admins_only()
 	@app_commands.describe(
 		battletag="The linked BattleTag to set the rank for",
 		role="Which role's rank to set",
@@ -435,7 +439,7 @@ class Overwatch(commands.Cog):
 		battletag: str,
 		role: Literal['tank', 'damage', 'support', 'open'],
 		rank: str | None = None,
-		member: discord.Member | None = None,
+		member: discord.User | None = None,
 	) -> None:
 		target = member or interaction.user
 		stored = self.config.find_battletag(target.id, normalize_battletag(battletag))
@@ -486,7 +490,7 @@ class Overwatch(commands.Cog):
 
 	@account.command(name='list', description="List the Overwatch accounts linked to a member, with their ranks")
 	@app_commands.describe(member="Whose accounts to list (default: you)")
-	async def account_list(self, interaction: discord.Interaction, member: discord.Member | None = None) -> None:
+	async def account_list(self, interaction: discord.Interaction, member: discord.User | None = None) -> None:
 		target = member or interaction.user
 		tags = self.config.get_battletags(target.id)
 		if not tags:
