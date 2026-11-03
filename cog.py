@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import time
 from typing import Literal
 import aiohttp
 import discord
@@ -12,7 +13,7 @@ from .grouping import (MAX_GROUP_SIZE, GroupConfiguration, Queue, RankOption, cl
 from .overfast import (DIVISIONS, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
 	Rank, normalize_battletag, to_player_id)
 from .blizzard import resolve_player_id
-from .store import Config, RankOverride
+from .store import Config, RankOverride, SummaryCache
 
 MESSAGE_LIMIT = 2000  # Discord's max message length
 MENTION = re.compile(r'<@!?(\d+)>')
@@ -20,6 +21,12 @@ ROLE_LETTERS = {'tank': 'T', 'damage': 'D', 'support': 'S', 'open': 'O'}
 ROLE_NAMES = {'tank': 'Tank', 'damage': 'Damage', 'support': 'Support', 'open': 'Open Queue'}
 QUEUE_NAMES = {'role': 'role queue', 'open': 'open queue'}
 PreferredRole = Literal['tank', 'damage', 'support', 'open']  # 'open' is the same as mode 'open'
+QUEUE_DESCRIPTION = "Show which accounts and roles let these players queue together"
+QUEUE_PARAMS = {
+	'players': "The players to queue with, as mentions, e.g. @Alex @Alphacow",
+	'mode': "Role queue (5v5, the default) or open queue (6v6)",
+	'prefer': "Only show groups where you play this role (adds you if not mentioned). Open = open queue",
+}
 
 def join_within_limit(blocks: list[str], separator: str = '\n\n') -> list[str]:
 	"""Joins blocks of text into as few messages as fit Discord's length limit, keeping each block whole."""
@@ -48,6 +55,7 @@ class Overwatch(commands.Cog):
 		# Child of the host's logger, so output goes to the same terminal and output.log.
 		self.log = logging.getLogger('voice-channel-status.overwatch')
 		self.config = Config()
+		self.summary_cache = SummaryCache()
 
 	async def cog_load(self) -> None:
 		"""Called when the extension is loaded. Start background tasks / load config here."""
@@ -159,21 +167,33 @@ class Overwatch(commands.Cog):
 		"""An account's OverFast summary, or the error if OverFast couldn't provide it.
 
 		Pass the user a BattleTag is linked to so its stored player ID is used (see _player_id).
+		A summary from the last 30 minutes is reused without asking OverFast. When OverFast fails,
+		or shows no ranks where it used to (usually a profile gone private), the last summary seen
+		is used however old, as if OverFast had returned it.
 		"""
+		cached = self.summary_cache.get(battletag)
+		if cached and cached.fresh:
+			return cached.summary, None
 		try:
-			return await self.overfast.get_player_summary(await self._player_id(battletag, user_id)), None
-		except PlayerNotFound as e:
-			return None, e
+			summary, error = await self.overfast.get_player_summary(await self._player_id(battletag, user_id)), None
 		except OverfastError as e:
-			self.log.warning(f"OverFast lookup failed for {battletag}: {e}")
-			return None, e
+			if not isinstance(e, PlayerNotFound):
+				self.log.warning(f"OverFast lookup failed for {battletag}: {e}")
+			summary, error = None, e
+		if cached and (summary is None or (cached.summary.has_ranks() and not summary.has_ranks())):
+			fetched = time.strftime('%Y-%m-%d %H:%M', time.localtime(cached.fetched_at))
+			self.log.info(f"Using {battletag}'s summary from {fetched}: OverFast {'failed' if error else 'showed no ranks'}")
+			return cached.summary, None
+		if summary:
+			self.summary_cache.put(battletag, summary)
+		return summary, error
 
 	def _effective_ranks(self, user_id: int | None, battletag: str, summary: PlayerSummary | None) -> tuple[dict[str, Rank], set[str]]:
 		"""An account's PC ranks by role with the user's overrides applied, and which roles were overridden.
 
 		Overrides that OverFast has moved past (see RankOverride.applies) are cleared here.
 		"""
-		current = summary.pc.roles() if summary and summary.pc else {}
+		current = summary.pc_ranks() if summary else {}
 		ranks, overridden = dict(current), set()
 		overrides = self.config.get_overrides(user_id, battletag) if user_id is not None else {}
 		for role, override in overrides.items():
@@ -186,26 +206,18 @@ class Overwatch(commands.Cog):
 		return {role: ranks[role] for role in ROLES if role in ranks}, overridden
 
 	# Slash commands can't have aliases, so 'q' and 'queue' are two commands sharing one implementation.
-	@group.command(name='queue', description="Show which accounts and roles let these players queue together")
-	@app_commands.describe(
-		players="The players to queue with, as mentions, e.g. @Alex @Alphacow",
-		mode="Role queue (5v5, the default) or open queue (6v6)",
-		prefer="Only show groups where you play this role (adds you if not mentioned). Open = open queue",
-	)
+	@group.command(name='queue', description=QUEUE_DESCRIPTION)
+	@app_commands.describe(**QUEUE_PARAMS)
 	async def queue(self, interaction: discord.Interaction, players: str, mode: Queue = 'role', prefer: PreferredRole | None = None) -> None:
 		await self._queue(interaction, players, mode, prefer)
 
-	@group.command(name='q', description="Show which accounts and roles let these players queue together")
-	@app_commands.describe(
-		players="The players to queue with, as mentions, e.g. @Alex @Alphacow",
-		mode="Role queue (5v5, the default) or open queue (6v6)",
-		prefer="Only show groups where you play this role (adds you if not mentioned). Open = open queue",
-	)
+	@group.command(name='q', description=QUEUE_DESCRIPTION)
+	@app_commands.describe(**QUEUE_PARAMS)
 	async def q(self, interaction: discord.Interaction, players: str, mode: Queue = 'role', prefer: PreferredRole | None = None) -> None:
 		await self._queue(interaction, players, mode, prefer)
 
 	@group.command(name='oq', description="Show which accounts let these players open queue together")
-	@app_commands.describe(players="The players to queue with, as mentions, e.g. @Alex @Alphacow")
+	@app_commands.describe(players=QUEUE_PARAMS['players'])
 	async def oq(self, interaction: discord.Interaction, players: str) -> None:
 		await self._queue(interaction, players, 'open', None)
 
@@ -451,7 +463,7 @@ class Overwatch(commands.Cog):
 		if error and not isinstance(error, PlayerNotFound):
 			await interaction.followup.send("Couldn't reach the OverFast API, try again later.", ephemeral=True)
 			return
-		baseline = summary.pc.roles().get(role) if summary and summary.pc else None
+		baseline = summary.pc_ranks().get(role) if summary else None
 		self.config.set_override(target.id, stored, role, RankOverride(new_rank, baseline))
 		self.log.info(f"User '{interaction.user.name}' set '{stored}' {role} to {new_rank} (OverFast: {baseline})")
 		until = f"OverFast's rank changes from {baseline}" if baseline else "OverFast shows a rank for it"

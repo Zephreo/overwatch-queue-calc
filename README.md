@@ -36,7 +36,8 @@ nothing else needs configuring.
   private profile; set their ranks with `/ow account override`
 - `/ow account override battletag role [rank] [member]` - Use a rank instead of OverFast's for one account and role,
   until OverFast shows a different rank from when it was set. It still applies while the account isn't found or
-  has no rank for that role, and is applied silently everywhere ranks are shown. Leave `rank` empty to remove it.
+  has no rank for that role, and is applied silently everywhere ranks are shown. When OverFast can't see an
+  account it saw before, its cached ranks count as OverFast's (see `cache.json` below). Leave `rank` empty to remove it.
 
 ## Data
 
@@ -59,6 +60,10 @@ nothing else needs configuring.
   once uploaded with the same script.
 - Linked accounts are stored in this folder's `config.json` (gitignored), keyed by
   Discord user id so they apply in every server.
+- OverFast summaries are cached per BattleTag in this folder's `cache.json` (gitignored, safe to delete).
+  A summary from the last 30 minutes is used without asking OverFast again. When OverFast fails (a private
+  profile, rate limits, an outage) or shows no ranks for an account it used to show ranks for, the last
+  summary seen is used however old, with nothing in the reply saying so (only the log).
 - Exact accounts: many accounts can share a name, and Blizzard's search hides the `#1234`
   part. So when a BattleTag is linked, `blizzard.py` asks Blizzard's career page for it and
   reads the redirect to that account's player ID (without loading the page). The ID is stored

@@ -88,6 +88,10 @@ class Rank:
 			return None
 		return cls(division, data['tier'])
 
+	def to_data(self) -> dict:
+		"""The inverse of parse, in OverFast's format."""
+		return {'division': self.division, 'tier': self.tier}
+
 	def __str__(self) -> str:
 		return f'{self.division.title()} {self.tier}'
 
@@ -105,6 +109,10 @@ class PlatformRanks:
 			return None
 		return cls(data.get('season'), *(Rank.parse(data.get(role)) for role in ROLES))
 
+	def to_data(self) -> dict:
+		"""The inverse of parse, in OverFast's format."""
+		return {'season': self.season, **{role: rank.to_data() if (rank := getattr(self, role)) else None for role in ROLES}}
+
 	def roles(self) -> dict[str, Rank]:
 		"""The ranked roles only, keyed by role name."""
 		return {role: rank for role in ROLES if (rank := getattr(self, role)) is not None}
@@ -116,6 +124,33 @@ class PlayerSummary:
 	avatar: str | None
 	pc: PlatformRanks | None  # None if the player doesn't play on PC (or the profile is private)
 	console: PlatformRanks | None
+
+	@classmethod
+	def parse(cls, player_id: str, data: dict) -> 'PlayerSummary':
+		competitive = data.get('competitive') or {}
+		return cls(
+			player_id=player_id,
+			username=data['username'],
+			avatar=data.get('avatar'),
+			pc=PlatformRanks.parse(competitive.get('pc')),
+			console=PlatformRanks.parse(competitive.get('console')),
+		)
+
+	def to_data(self) -> dict:
+		"""The inverse of parse, in OverFast's format (only the parts parse reads)."""
+		return {
+			'username': self.username,
+			'avatar': self.avatar,
+			'competitive': {platform: ranks.to_data() if (ranks := getattr(self, platform)) else None for platform in ('pc', 'console')},
+		}
+
+	def pc_ranks(self) -> dict[str, Rank]:
+		"""The ranked PC roles, keyed by role name."""
+		return self.pc.roles() if self.pc else {}
+
+	def has_ranks(self) -> bool:
+		"""Whether any role is ranked, on PC or console."""
+		return any(ranks and ranks.roles() for ranks in (self.pc, self.console))
 
 @dataclass(frozen=True)
 class SearchResult:
@@ -134,15 +169,7 @@ class OverfastClient:
 
 	async def get_player_summary(self, player_id: str) -> PlayerSummary:
 		"""Name, avatar and competitive ranks. OverFast caches this for 10 minutes."""
-		data = await self._get(f'/players/{player_id}/summary', player_id=player_id)
-		competitive = data.get('competitive') or {}
-		return PlayerSummary(
-			player_id=player_id,
-			username=data['username'],
-			avatar=data.get('avatar'),
-			pc=PlatformRanks.parse(competitive.get('pc')),
-			console=PlatformRanks.parse(competitive.get('console')),
-		)
+		return PlayerSummary.parse(player_id, await self._get(f'/players/{player_id}/summary', player_id=player_id))
 
 	async def search_players(self, name: str, limit: int = 20, offset: int = 0) -> list[SearchResult]:
 		"""Finds players by name or BattleTag."""
