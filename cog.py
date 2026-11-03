@@ -8,6 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from text_width import CHAT_WIDTH, line_width  # The host's, in status-updater/text_width/
+from util import ephemeral  # The host's util.py
 from .grouping import (MAX_GROUP_SIZE, GroupConfiguration, Queue, RankOption, closest_configurations, group_configurations,
 	rank_options)
 from .overfast import (DIVISIONS, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
@@ -110,7 +111,7 @@ class Overwatch(commands.Cog):
 			battletags = self.config.get_battletags(target.id)
 			if not battletags:
 				await interaction.response.send_message(
-					f"{target.display_name} has no linked Overwatch accounts. Link one with `/ow account add`.", ephemeral=True)
+					f"{target.display_name} has no linked Overwatch accounts. Link one with `/ow account add`.", ephemeral=ephemeral(interaction))
 				return
 			lookups = [(tag, target.id) for tag in battletags]
 
@@ -226,14 +227,14 @@ class Overwatch(commands.Cog):
 			# Open queue has no fixed roles, so preferring open just means open queue.
 			mode, prefer = 'open', None
 		if interaction.guild is None:
-			await interaction.response.send_message("Use this in a server.", ephemeral=True)
+			await interaction.response.send_message("Use this in a server.", ephemeral=ephemeral(interaction))
 			return
 		user_ids = list(dict.fromkeys(int(user_id) for user_id in MENTION.findall(players)))
 		if not user_ids:
-			await interaction.response.send_message("Mention the players to queue with, e.g. `@Alex @Alphacow`.", ephemeral=True)
+			await interaction.response.send_message("Mention the players to queue with, e.g. `@Alex @Alphacow`.", ephemeral=ephemeral(interaction))
 			return
 		if prefer and mode == 'open':
-			await interaction.response.send_message("`prefer` only works in role queue, open queue has no fixed roles.", ephemeral=True)
+			await interaction.response.send_message("`prefer` only works in role queue, open queue has no fixed roles.", ephemeral=ephemeral(interaction))
 			return
 		added_sender = bool(prefer) and interaction.user.id not in user_ids
 		if added_sender:
@@ -241,7 +242,7 @@ class Overwatch(commands.Cog):
 			user_ids.insert(0, interaction.user.id)
 		if len(user_ids) > MAX_GROUP_SIZE[mode]:
 			including = ", including you" if added_sender else ""
-			await interaction.response.send_message(f"{QUEUE_NAMES[mode].capitalize()} groups can have at most {MAX_GROUP_SIZE[mode]} players{including}.", ephemeral=True)
+			await interaction.response.send_message(f"{QUEUE_NAMES[mode].capitalize()} groups can have at most {MAX_GROUP_SIZE[mode]} players{including}.", ephemeral=ephemeral(interaction))
 			return
 
 		await interaction.response.defer(thinking=True)
@@ -386,14 +387,14 @@ class Overwatch(commands.Cog):
 		target = member or interaction.user
 		to_target = '' if target.id == interaction.user.id else f" to {target.mention}"
 		battletag = normalize_battletag(battletag)
-		await interaction.response.defer(ephemeral=True, thinking=True)
+		await interaction.response.defer(ephemeral=ephemeral(interaction), thinking=True)
 		# OverFast can't see private profiles, so an account it can't find is still linked.
 		summary, error = await self._fetch_summary(battletag)
 		if error and not isinstance(error, PlayerNotFound):
-			await interaction.followup.send("Couldn't reach the OverFast API, try again later.", ephemeral=True)
+			await interaction.followup.send("Couldn't reach the OverFast API, try again later.", ephemeral=ephemeral(interaction))
 			return
 		if not self.config.add_battletag(target.id, battletag):
-			await interaction.followup.send(f"`{battletag}` is already linked{to_target}.", ephemeral=True)
+			await interaction.followup.send(f"`{battletag}` is already linked{to_target}.", ephemeral=ephemeral(interaction))
 			return
 
 		# Remember the exact account, so later lookups can't pick another with the same name.
@@ -403,7 +404,7 @@ class Overwatch(commands.Cog):
 			self.config.set_player_id(target.id, battletag, summary.player_id)
 		self.log.info(f"User '{interaction.user.name}' linked Overwatch account '{battletag}' to '{target.name}'")
 		private = " Its profile is private, so its ranks can't be seen. Set them with `/ow account override`." if summary is None else ""
-		await interaction.followup.send(f"Linked `{battletag}`{to_target}.{private}", ephemeral=True)
+		await interaction.followup.send(f"Linked `{battletag}`{to_target}.{private}", ephemeral=ephemeral(interaction))
 
 	@account.command(name='remove', description="Unlink an Overwatch account from your (or another member's) Discord account")
 	@app_commands.describe(
@@ -416,10 +417,10 @@ class Overwatch(commands.Cog):
 		if removed:
 			self.log.info(f"User '{interaction.user.name}' unlinked Overwatch account '{removed}' from '{target.name}'")
 			from_target = '' if target.id == interaction.user.id else f" from {target.mention}"
-			await interaction.response.send_message(f"Unlinked `{removed}`{from_target}.", ephemeral=True)
+			await interaction.response.send_message(f"Unlinked `{removed}`{from_target}.", ephemeral=ephemeral(interaction))
 		else:
 			owner = 'your account' if target.id == interaction.user.id else target.mention
-			await interaction.response.send_message(f"`{battletag}` isn't linked to {owner}.", ephemeral=True)
+			await interaction.response.send_message(f"`{battletag}` isn't linked to {owner}.", ephemeral=ephemeral(interaction))
 
 	@account.command(name='override', description="Set a rank to use until OverFast shows a different one")
 	@app_commands.describe(
@@ -440,34 +441,34 @@ class Overwatch(commands.Cog):
 		stored = self.config.find_battletag(target.id, normalize_battletag(battletag))
 		if stored is None:
 			owner = 'your account' if target.id == interaction.user.id else target.mention
-			await interaction.response.send_message(f"`{battletag}` isn't linked to {owner}. Link it first with `/ow account add`.", ephemeral=True)
+			await interaction.response.send_message(f"`{battletag}` isn't linked to {owner}. Link it first with `/ow account add`.", ephemeral=ephemeral(interaction))
 			return
 
 		if rank is None:
 			if self.config.clear_override(target.id, stored, role):
 				self.log.info(f"User '{interaction.user.name}' removed the {role} override for '{stored}'")
-				await interaction.response.send_message(f"Removed the {role} override for `{stored}`.", ephemeral=True)
+				await interaction.response.send_message(f"Removed the {role} override for `{stored}`.", ephemeral=ephemeral(interaction))
 			else:
-				await interaction.response.send_message(f"`{stored}` has no {role} override.", ephemeral=True)
+				await interaction.response.send_message(f"`{stored}` has no {role} override.", ephemeral=ephemeral(interaction))
 			return
 
 		new_rank = Rank.from_name(rank)
 		if new_rank is None:
-			await interaction.response.send_message(f"`{rank}` isn't a rank, use e.g. `Emerald 1`.", ephemeral=True)
+			await interaction.response.send_message(f"`{rank}` isn't a rank, use e.g. `Emerald 1`.", ephemeral=ephemeral(interaction))
 			return
 
-		await interaction.response.defer(ephemeral=True, thinking=True)
+		await interaction.response.defer(ephemeral=ephemeral(interaction), thinking=True)
 		# Remember what OverFast shows now so the override can end when that changes. If OverFast
 		# can't be reached there's nothing to compare against, but a missing account is fine.
 		summary, error = await self._fetch_summary(stored, target.id)
 		if error and not isinstance(error, PlayerNotFound):
-			await interaction.followup.send("Couldn't reach the OverFast API, try again later.", ephemeral=True)
+			await interaction.followup.send("Couldn't reach the OverFast API, try again later.", ephemeral=ephemeral(interaction))
 			return
 		baseline = summary.pc_ranks().get(role) if summary else None
 		self.config.set_override(target.id, stored, role, RankOverride(new_rank, baseline))
 		self.log.info(f"User '{interaction.user.name}' set '{stored}' {role} to {new_rank} (OverFast: {baseline})")
 		until = f"OverFast's rank changes from {baseline}" if baseline else "OverFast shows a rank for it"
-		await interaction.followup.send(f"`{stored}` will count as {self.rank_emoji(new_rank)} {new_rank} for {role} until {until}.", ephemeral=True)
+		await interaction.followup.send(f"`{stored}` will count as {self.rank_emoji(new_rank)} {new_rank} for {role} until {until}.", ephemeral=ephemeral(interaction))
 
 	@account_override.autocomplete('rank')
 	async def _rank_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
@@ -489,13 +490,13 @@ class Overwatch(commands.Cog):
 		target = member or interaction.user
 		tags = self.config.get_battletags(target.id)
 		if not tags:
-			await interaction.response.send_message(f"{target.display_name} has no linked Overwatch accounts.", ephemeral=True)
+			await interaction.response.send_message(f"{target.display_name} has no linked Overwatch accounts.", ephemeral=ephemeral(interaction))
 			return
-		await interaction.response.defer(ephemeral=True, thinking=True)
+		await interaction.response.defer(ephemeral=ephemeral(interaction), thinking=True)
 		blocks = await asyncio.gather(*(self._describe_ranks(tag, target.id) for tag in tags))
 		blocks[0] = f"{target.display_name}'s Overwatch accounts:\n{blocks[0]}"
 		for message in join_within_limit(blocks):
-			await interaction.followup.send(message, ephemeral=True)
+			await interaction.followup.send(message, ephemeral=ephemeral(interaction))
 
 async def setup(bot: commands.Bot) -> None:
 	"""A hook for the bot to register the Overwatch cog.
