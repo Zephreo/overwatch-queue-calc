@@ -328,24 +328,46 @@ class Overwatch(commands.Cog):
 			header = f"You can play {'/'.join(ROLE_NAMES[role] for role in ROLES if role in sender_roles)} in the following:\n"
 		else:
 			header = "These players can queue together in the following:\n"
-		unique = dict.fromkeys(tuple(map(tuple, self._configuration_picks(config, members))) for config in configurations)
-		return self._join_results(header, self._lay_out(self._arrange([list(map(list, roles)) for roles in unique]), max_width), footer)
+		# Configurations that read the same (e.g. differing only in a role nobody sees) are shown once.
+		by_text: dict[tuple[tuple[str, ...], ...], list[list[tuple[int, str]]]] = {}
+		for config in configurations:
+			roles = self._configuration_picks(config, members)
+			by_text.setdefault(tuple(tuple(text for _, text in role) for role in roles), roles)
+		unique = list(by_text.values())
+		# There can be thousands, but only a few fit in a message, and laying them out takes a while.
+		fitting = unique[:self._most_that_fit(unique)]
+		return self._join_results(header, self._lay_out(self._arrange(fitting), max_width), footer, len(unique))
 
-	def _join_results(self, header: str, results: list[list[str]], footer: str) -> str:
+	@staticmethod
+	def _most_that_fit(results: list[list[list[tuple[int, str]]]]) -> int:
+		"""How many of the results could possibly fit in one message: each pick takes at least its text and
+		a space or newline, and laying them out only adds padding. At least one."""
+		length = 0
+		for count, roles in enumerate(results):
+			length += sum(len(text) + 1 for role in roles for _, text in role)
+			if count and length > MESSAGE_LIMIT:
+				return count
+		return len(results)
+
+	def _join_results(self, header: str, results: list[list[str]], footer: str, total: int | None = None) -> str:
 		"""The header, each result's lines, then the footer. Results get a blank line between
-		them when any takes more than one line, so it's clear where each starts."""
+		them when any takes more than one line, so it's clear where each starts.
+
+		total is how many results there are, when only some of them were laid out (default: all of them)."""
+		total = len(results) if total is None else total
 		separator = '\n\n' if any(len(lines) > 1 for lines in results) else '\n'
 		blocks = ['\n'.join(lines) for lines in results]
 		# Keep within Discord's message limit. Results come tightest spread first,
 		# so the ones cut off are the least even.
 		budget = MESSAGE_LIMIT - len(header) - len(footer) - 40
 		shown = []
-		for i, block in enumerate(blocks):
+		for block in blocks:
 			if len(block) + len(separator) > budget:
-				shown.append(f"…and {len(blocks) - i} more")
 				break
 			shown.append(block)
 			budget -= len(block) + len(separator)
+		if len(shown) < total:
+			shown.append(f"…and {total - len(shown)} more")
 		return '\n'.join(filter(None, [header, separator.join(shown), footer]))
 
 	def _lay_out(self, results: list[list[list[str]]], max_width: float | None = None, notes: list[str] | None = None) -> list[list[str]]:
@@ -356,7 +378,8 @@ class Overwatch(commands.Cog):
 		results holds each result's picks grouped by role (see _arrange). Lines break every few
 		picks, the most that keep a line within max_width px so Discord never wraps one itself (with no
 		max_width each result is one line). If that takes at least as many lines as there are roles, each role
-		gets a line of its own instead, as long as every role fits on one. A result's note goes in the next
+		gets a line of its own instead, as long as every role fits on one and every result has the same number
+		of picks in each role (e.g. full 5-stacks: 1 tank, 2 damage, 2 support). A result's note goes in the next
 		column after its last pick, or on a line of its own if it doesn't fit there.
 		"""
 		if not results:
@@ -387,9 +410,11 @@ class Overwatch(commands.Cog):
 		while per_line > 1 and not fits(every(per_line)):
 			per_line -= 1
 		layout = every(per_line)
-		# Only the picks' lines count here; notes go after them either way.
+		# Only the picks' lines count here; notes go after them either way. Every result needs the same number
+		# of picks in each role, or their lines would be different shapes and players would jump between them.
 		by_role = [list(roles) for roles in results]
-		if len(layout[0]) > 1 and max(map(len, by_role)) <= len(layout[0]) and fits(by_role):
+		same_shape = len({tuple(map(len, roles)) for roles in by_role}) == 1
+		if len(layout[0]) > 1 and same_shape and len(by_role[0]) <= len(layout[0]) and fits(by_role):
 			layout = by_role
 		column_starts = starts(layout)
 
@@ -421,22 +446,14 @@ class Overwatch(commands.Cog):
 		Each player gets a home position (counting picks across the roles in order): the one-each assignment
 		that the most results can honour, since a result can put a player anywhere among their role's
 		positions. Each result then puts every player it can at home, and the rest in the order of their
-		homes. Only the results that could fit in the message count, so ones cut off can't shape those shown.
+		homes. Pass only the results that can be shown (see _most_that_fit), so ones cut off can't shape them.
 		"""
 		if not results:
 			return []
-		# Each pick needs at least its text and a space or newline, so no more results than this can be shown.
-		shown, length = 0, 0
-		for roles in results:
-			length += sum(len(text) + 1 for role in roles for _, text in role)
-			if shown and length > MESSAGE_LIMIT:
-				break
-			shown += 1
-
-		# How many of those results could have each player at each position.
+		# How many of the results could have each player at each position.
 		players = [user_id for role in results[0] for user_id, _ in role]  # Every result has the same players
 		reach = {user_id: [0] * len(players) for user_id in players}
-		for roles in results[:shown]:
+		for roles in results:
 			first = 0
 			for role in roles:
 				for user_id, _ in role:

@@ -39,7 +39,8 @@ their global display names. `/ow account add|remove|override` change things, so 
   it are broken every few picks, the same in every result, with wrapped lines using the same columns as
   the first, and a blank line between results whenever any takes more than one line. When that takes
   as many lines as there are roles anyway, each role gets a line (tank, damage, support) if every role
-  fits on one, with a closest matchup's note after them. Elsewhere each result is one line
+  fits on one and every result has the same number of picks in each role (e.g. full 5-stacks), with a
+  closest matchup's note after them. Elsewhere each result is one line
 - `/ow oq players` - `/ow q` in open queue, with no `mode` or `prefer`
 - `/ow account add|remove|list [member]` - Link Overwatch accounts to your Discord account, or another member's;
   `list` shows each account's PC ranks. Accounts OverFast can't see are still linked and shown as having a
