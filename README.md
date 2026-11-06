@@ -32,9 +32,14 @@ their global display names. `/ow account add|remove|override` change things, so 
   `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or
   `support`, role queue only) shows only the groups where you play that role, and adds you to the group if you
   didn't mention yourself. `prefer: open` is the same as `mode: open`. If none can, shows the 3 closest matchups and how many divisions
-  apart they are. In a voice (or stage) channel's chat, which opens in a narrow panel, results too wide for
-  it are broken between picks (using the host's `text_width`), with a blank line between results whenever
-  any takes more than one line. Elsewhere each result is one line
+  apart they are. Within each role (roles stay in order: tank, damage, support), picks are ordered so each
+  player keeps the same place in every result where they can, e.g. all of one player's accounts down one
+  column. Picks are lined up in columns across results, padded with spaces from the host's
+  `text_width.padding`. In a voice (or stage) channel's chat, which opens in a narrow panel, results too wide for
+  it are broken every few picks, the same in every result, with wrapped lines using the same columns as
+  the first, and a blank line between results whenever any takes more than one line. When that takes
+  as many lines as there are roles anyway, each role gets a line (tank, damage, support) if every role
+  fits on one, with a closest matchup's note after them. Elsewhere each result is one line
 - `/ow oq players` - `/ow q` in open queue, with no `mode` or `prefer`
 - `/ow account add|remove|list [member]` - Link Overwatch accounts to your Discord account, or another member's;
   `list` shows each account's PC ranks. Accounts OverFast can't see are still linked and shown as having a

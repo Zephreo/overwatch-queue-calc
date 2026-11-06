@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import logging
 import re
 import time
@@ -7,7 +8,7 @@ import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
-from text_width import CHAT_WIDTH, line_width  # The host's, in status-updater/text_width/
+from text_width import CHAT_WIDTH, line_width, padding, text_width  # The host's, in status-updater/text_width/
 from util import admins_only, ephemeral  # The host's util.py
 from .grouping import (MAX_GROUP_SIZE, GroupConfiguration, Queue, RankOption, closest_configurations, group_configurations,
 	rank_options)
@@ -309,19 +310,16 @@ class Overwatch(commands.Cog):
 		prefer: PreferredRole | None = None,
 		max_width: float | None = None,
 	) -> str:
-		"""The /ow queue reply. Results are broken into lines no wider than max_width px (see _wrap_picks)."""
+		"""The /ow queue reply. Results are lined up in columns and broken into lines no wider than max_width px (see _lay_out)."""
 		footer = '\n'.join(f'-# {problem}' for problem in problems)
 		if not configurations:
 			as_role = f" while you play {ROLE_NAMES[prefer]}" if prefer else ""
 			header = f"There's no combination of accounts and roles that lets you queue together{as_role}."
 			if not closest:
 				return '\n'.join(filter(None, [header, footer]))
-			results = [
-				self._wrap_picks(
-					self._configuration_picks(config, members), max_width,
-					f"{config.spread} divisions apart (max {config.allowed_spread})")
-				for config in closest
-			]
+			results = self._lay_out(
+				self._arrange([self._configuration_picks(config, members) for config in closest]), max_width,
+				[f"{config.spread} divisions apart (max {config.allowed_spread})" for config in closest])
 			return self._join_results(header + " Closest matchups:\n", results, footer)
 
 		# The roles the person who ran the command can play across all the configurations.
@@ -330,8 +328,8 @@ class Overwatch(commands.Cog):
 			header = f"You can play {'/'.join(ROLE_NAMES[role] for role in ROLES if role in sender_roles)} in the following:\n"
 		else:
 			header = "These players can queue together in the following:\n"
-		unique = dict.fromkeys(tuple(self._configuration_picks(config, members)) for config in configurations)
-		return self._join_results(header, [self._wrap_picks(list(picks), max_width) for picks in unique], footer)
+		unique = dict.fromkeys(tuple(map(tuple, self._configuration_picks(config, members))) for config in configurations)
+		return self._join_results(header, self._lay_out(self._arrange([list(map(list, roles)) for roles in unique]), max_width), footer)
 
 	def _join_results(self, header: str, results: list[list[str]], footer: str) -> str:
 		"""The header, each result's lines, then the footer. Results get a blank line between
@@ -350,34 +348,132 @@ class Overwatch(commands.Cog):
 			budget -= len(block) + len(separator)
 		return '\n'.join(filter(None, [header, separator.join(shown), footer]))
 
-	def _wrap_picks(self, picks: list[str], max_width: float | None = None, note: str = '') -> list[str]:
-		"""A result's picks joined by spaces, starting a new line between picks whenever the next
-		would make the line wider than max_width px, so Discord never wraps a pick in the middle.
-		With no max_width it's all one line.
+	def _lay_out(self, results: list[list[list[str]]], max_width: float | None = None, notes: list[str] | None = None) -> list[list[str]]:
+		"""Each result's picks as lines of text, laid out in a grid of columns padded with spaces (see
+		text_width.padding): the nth pick on every line, in every result, starts the same distance from the
+		left, so the columns line up down the whole reply, wrapped lines included.
 
-		'note' goes after the last pick, or on its own line if it doesn't fit there.
+		results holds each result's picks grouped by role (see _arrange). Lines break every few
+		picks, the most that keep a line within max_width px so Discord never wraps one itself (with no
+		max_width each result is one line). If that takes at least as many lines as there are roles, each role
+		gets a line of its own instead, as long as every role fits on one. A result's note goes in the next
+		column after its last pick, or on a line of its own if it doesn't fit there.
 		"""
-		def fits(line: str) -> bool:
-			return max_width is None or line_width(line) <= max_width
+		if not results:
+			return []
+		space = text_width(' ')
+		rows = [[pick for role in roles for pick in role] for roles in results]
+		picks = len(rows[0])  # The same in every result: one per player
 
-		lines: list[str] = []
-		for pick in picks:
-			if lines and fits(f"{lines[-1]} {pick}"):
-				lines[-1] += f" {pick}"
-			else:
-				lines.append(pick)
-		if note:
-			if lines and fits(f"{lines[-1]} - {note}"):
-				lines[-1] += f" - {note}"
-			else:
-				lines.append(note)  # No leading '- ', which would make it a list item
-		return lines
+		def columns(layout: list[list[list[str]]]) -> list[float]:
+			"""Each column's width: the widest pick that lands in it, on any line of any result."""
+			lines = [line for result in layout for line in result]
+			return [max(line_width(line[column]) for line in lines if column < len(line)) for column in range(max(map(len, lines)))]
 
-	def _configuration_picks(self, config: GroupConfiguration, members: dict[int, discord.User | discord.Member]) -> list[str]:
-		"""[':tank::gold3: unusual', ':damage::diamond2: Nacho'], ordered tank, damage, support."""
+		def fits(layout: list[list[list[str]]]) -> bool:
+			"""Whether the layout's lines stay within max_width, with some slack for padding's 0.9px."""
+			widths = columns(layout)
+			return max_width is None or sum(widths) + (len(widths) - 1) * space + space / 2 <= max_width
+
+		def starts(layout: list[list[list[str]]]) -> list[float]:
+			"""Where each column starts, in px from the left, plus where the next one would."""
+			widths = columns(layout)
+			return [sum(widths[:column]) + column * space for column in range(len(widths) + 1)]
+
+		def every(per_line: int) -> list[list[list[str]]]:
+			return [[row[first:first + per_line] for first in range(0, picks, per_line)] for row in rows]
+
+		per_line = picks
+		while per_line > 1 and not fits(every(per_line)):
+			per_line -= 1
+		layout = every(per_line)
+		# Only the picks' lines count here; notes go after them either way.
+		by_role = [list(roles) for roles in results]
+		if len(layout[0]) > 1 and max(map(len, by_role)) <= len(layout[0]) and fits(by_role):
+			layout = by_role
+		column_starts = starts(layout)
+
+		# Notes start where the next pick would on the last line, if they fit there.
+		notes_start = column_starts[max(len(lines[-1]) for lines in layout)]
+		notes_fit = notes and (max_width is None or notes_start + max(line_width(f"- {note}") for note in notes) + space / 2 <= max_width)
+
+		laid_out = []
+		for i, lines in enumerate(layout):
+			texts = []
+			for line_picks in lines:
+				text = ''
+				for column, pick in enumerate(line_picks):
+					if text:
+						text += padding(column_starts[column] - line_width(text))
+					text += pick
+				texts.append(text)
+			if notes and notes_fit:
+				texts[-1] += padding(notes_start - line_width(texts[-1])) + f"- {notes[i]}"
+			elif notes:
+				texts.append(notes[i])  # No leading '- ', which would make it a list item
+			laid_out.append(texts)
+		return laid_out
+
+	def _arrange(self, results: list[list[list[tuple[int, str]]]]) -> list[list[list[str]]]:
+		"""Orders the picks within each role so every player tends to be in the same place in every result,
+		e.g. all of one player's accounts down one column. Roles stay in their order. Returns the picks' text.
+
+		Each player gets a home position (counting picks across the roles in order): the one-each assignment
+		that the most results can honour, since a result can put a player anywhere among their role's
+		positions. Each result then puts every player it can at home, and the rest in the order of their
+		homes. Only the results that could fit in the message count, so ones cut off can't shape those shown.
+		"""
+		if not results:
+			return []
+		# Each pick needs at least its text and a space or newline, so no more results than this can be shown.
+		shown, length = 0, 0
+		for roles in results:
+			length += sum(len(text) + 1 for role in roles for _, text in role)
+			if shown and length > MESSAGE_LIMIT:
+				break
+			shown += 1
+
+		# How many of those results could have each player at each position.
+		players = [user_id for role in results[0] for user_id, _ in role]  # Every result has the same players
+		reach = {user_id: [0] * len(players) for user_id in players}
+		for roles in results[:shown]:
+			first = 0
+			for role in roles:
+				for user_id, _ in role:
+					for position in range(first, first + len(role)):
+						reach[user_id][position] += 1
+				first += len(role)
+		# The first result's own order comes first, so it wins ties.
+		positions = max(itertools.permutations(range(len(players))), key=lambda positions: sum(
+			reach[user_id][position] for user_id, position in zip(players, positions)))
+		homes = dict(zip(players, positions))
+
+		arranged = []
+		for roles in results:
+			first, ordered = 0, []
+			for role in roles:
+				slots = range(first, first + len(role))
+				at_home = {homes[user_id]: text for user_id, text in role if homes[user_id] in slots}
+				others = iter(text for user_id, text in sorted(role, key=lambda pick: homes[pick[0]]) if homes[user_id] not in slots)
+				ordered.append([at_home[slot] if slot in at_home else next(others) for slot in slots])
+				first += len(role)
+			arranged.append(ordered)
+		return arranged
+
+	def _configuration_picks(self, config: GroupConfiguration, members: dict[int, discord.User | discord.Member]) -> list[list[tuple[int, str]]]:
+		"""The picks grouped by role, tank then damage then support, as (user id, text) in mention order, e.g.
+		[[(1, ':tank::gold3: unusual')], [(2, ':damage::diamond2: Nacho'), (3, ':damage::gold1: Alex')], ...].
+
+		Where Discord wraps a line itself (a panel narrower than CHAT_WIDTH, a phone) it can split a pick
+		after its emojis. Nothing in the text can stop that: Discord's desktop app (Chromium) allows a line
+		break next to an emoji image even beside a word joiner or non-breaking space (tested 2026-11-05).
+		"""
 		order = list(members)
 		picks = sorted(config.picks.items(), key=lambda pick: (ROLES.index(pick[1].role), order.index(pick[0])))
-		return [f"{self.role_label(option.role)}{self.rank_emoji(option.rank)} {account_name(option.player_id)}" for _, option in picks]
+		return [
+			[(user_id, f"{self.role_label(option.role)}{self.rank_emoji(option.rank)} {account_name(option.player_id)}") for user_id, option in role_picks]
+			for _, role_picks in itertools.groupby(picks, key=lambda pick: pick[1].role)
+		]
 
 	@account.command(name='add', description="Link an Overwatch account to your (or another member's) Discord account")
 	@admins_only()
