@@ -376,11 +376,11 @@ class Overwatch(commands.Cog):
 		left, so the columns line up down the whole reply, wrapped lines included.
 
 		results holds each result's picks grouped by role (see _arrange). Lines break every few
-		picks, the most that keep a line within max_width px so Discord never wraps one itself (with no
-		max_width each result is one line). If that takes at least as many lines as there are roles, each role
+		picks, as few lines as keep each within max_width px so Discord never wraps one itself, spread as
+		evenly as that allows (with no max_width each result is one line). If that takes at least as many lines as there are roles, each role
 		gets a line of its own instead, as long as every role fits on one and every result has the same number
-		of picks in each role (e.g. full 5-stacks: 1 tank, 2 damage, 2 support). A result's note goes in the next
-		column after its last pick, or on a line of its own if it doesn't fit there.
+		of picks in each role (e.g. full 5-stacks: 1 tank, 2 damage, 2 support). A result's note goes after its
+		last pick, lined up with the other notes, or on a line of its own if it doesn't fit there.
 		"""
 		if not results:
 			return []
@@ -388,20 +388,24 @@ class Overwatch(commands.Cog):
 		rows = [[pick for role in roles for pick in role] for roles in results]
 		picks = len(rows[0])  # The same in every result: one per player
 
-		def columns(layout: list[list[list[str]]]) -> list[float]:
-			"""Each column's width: the widest pick that lands in it, on any line of any result."""
+		def starts(layout: list[list[list[str]]]) -> list[float]:
+			"""Where each column starts, in px from the left. A column is as wide as the widest pick in it that
+			has another after it on its line: a line's last pick pushes nothing along, so it doesn't count."""
 			lines = [line for result in layout for line in result]
-			return [max(line_width(line[column]) for line in lines if column < len(line)) for column in range(max(map(len, lines)))]
+			column_starts = [0.0]
+			for column in range(max(map(len, lines)) - 1):
+				width = max((line_width(line[column]) for line in lines if column < len(line) - 1), default=0)
+				column_starts.append(column_starts[-1] + width + space)
+			return column_starts
+
+		def line_end(column_starts: list[float], line: list[str]) -> float:
+			"""Where a line ends, in px from the left."""
+			return column_starts[len(line) - 1] + line_width(line[-1])
 
 		def fits(layout: list[list[list[str]]]) -> bool:
 			"""Whether the layout's lines stay within max_width, with some slack for padding's 0.9px."""
-			widths = columns(layout)
-			return max_width is None or sum(widths) + (len(widths) - 1) * space + space / 2 <= max_width
-
-		def starts(layout: list[list[list[str]]]) -> list[float]:
-			"""Where each column starts, in px from the left, plus where the next one would."""
-			widths = columns(layout)
-			return [sum(widths[:column]) + column * space for column in range(len(widths) + 1)]
+			column_starts = starts(layout)
+			return max_width is None or max(line_end(column_starts, line) for lines in layout for line in lines) + space / 2 <= max_width
 
 		def every(per_line: int) -> list[list[list[str]]]:
 			return [[row[first:first + per_line] for first in range(0, picks, per_line)] for row in rows]
@@ -409,7 +413,9 @@ class Overwatch(commands.Cog):
 		per_line = picks
 		while per_line > 1 and not fits(every(per_line)):
 			per_line -= 1
-		layout = every(per_line)
+		# As even as the same number of lines allows, e.g. 2 + 2 rather than 3 + 1.
+		even = -(-picks // -(-picks // per_line))
+		layout = every(even) if fits(every(even)) else every(per_line)
 		# Only the picks' lines count here; notes go after them either way. Every result needs the same number
 		# of picks in each role, or their lines would be different shapes and players would jump between them.
 		by_role = [list(roles) for roles in results]
@@ -418,8 +424,8 @@ class Overwatch(commands.Cog):
 			layout = by_role
 		column_starts = starts(layout)
 
-		# Notes start where the next pick would on the last line, if they fit there.
-		notes_start = column_starts[max(len(lines[-1]) for lines in layout)]
+		# Notes all start just after the longest last line, if they fit there.
+		notes_start = max(line_end(column_starts, lines[-1]) for lines in layout) + space
 		notes_fit = notes and (max_width is None or notes_start + max(line_width(f"- {note}") for note in notes) + space / 2 <= max_width)
 
 		laid_out = []
