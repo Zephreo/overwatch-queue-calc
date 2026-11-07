@@ -27,7 +27,11 @@ user installs). Outside servers the bot is in, `/ow q` looks mentioned players u
 their global display names. `/ow account add|remove|override` change things, so only the host's admins
 (`ADMIN_USER_IDS`) can run them.
 
-- `/ow rank [battletag] [member]` - Competitive ranks for a BattleTag, or for a member's linked accounts (default: you)
+- `/ow rank [battletag] [member]` - Competitive ranks for a BattleTag, or for a member's linked accounts (default: you).
+  Ranks are lined up in a column per role across all the accounts, the same way as `/ow q`'s picks: a role an
+  account has no rank for shows as Unranked (with the `unranked` emoji) where a rank after it on the line needs
+  it to stay in its column, and is left out at a line's end. In a voice channel's chat lines too wide for it are broken, e.g. tank and
+  damage on one line, support and open queue under them
 - `/ow q|queue players [mode] [prefer]` - Which linked accounts and roles let the mentioned players (e.g. `@Alex @Alphacow`) queue together.
   `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or
   `support`, role queue only) shows only the groups where you play that role, and adds you to the group if you
@@ -43,7 +47,7 @@ their global display names. `/ow account add|remove|override` change things, so 
   closest matchup's note after them. Elsewhere each result is one line
 - `/ow oq players` - `/ow q` in open queue, with no `mode` or `prefer`
 - `/ow account add|remove|list [member]` - Link Overwatch accounts to your Discord account, or another member's;
-  `list` shows each account's PC ranks. Accounts OverFast can't see are still linked and shown as having a
+  `list` shows each account's PC ranks, lined up as in `/ow rank`. Accounts OverFast can't see are still linked and shown as having a
   private profile; set their ranks with `/ow account override`
 - `/ow account override battletag role [rank] [member]` - Use a rank instead of OverFast's for one account and role,
   until OverFast shows a different rank from when it was set. It still applies while the account isn't found or
@@ -61,11 +65,11 @@ their global display names. `/ow account add|remove|override` change things, so 
   or below, 6 for Emerald and Diamond, 4 for Master, 3 for Grandmaster, 2 for Champion. Open queue:
   10 below Master, 7 for Master, 3 for Grandmaster, 2 for Champion. Used by `/ow queue`.
   `RANK_RULES.md` records the in-game examples the limits are worked out from.
-- Rank emojis: `assets/build_rank_emojis.py` builds one per rank (e.g. `diamond2`, used by
-  `/ow queue`) and one per division without a number (e.g. `diamond`, used by `/ow rank` and
-  `/ow account list`) from Blizzard's icons in `assets/ranks/`, and `assets/upload_emojis.py` uploads them as
-  the bot's application emojis (`--replace` after a rebuild). The cog looks them up by
-  name when it loads, falling back to `:diamond2:` text if one is missing.
+- Rank emojis: `assets/build_rank_emojis.py` builds one per rank (e.g. `diamond2`, used by every
+  command) and one per division without a number (e.g. `diamond`, no longer used) from Blizzard's icons in
+  `assets/ranks/`, plus `unranked`, the Competitive crest in grey (used by `/ow rank` and `/ow account list`), and `assets/upload_emojis.py` uploads them as the bot's application emojis (`--replace`
+  after a rebuild). The cog looks them up by name when it loads, falling back to `:diamond2:` text in
+  `/ow queue` (and leaving the icon out elsewhere) if one is missing.
 - Role emojis: `assets/build_role_emojis.py` builds `tank`, `damage`, `support` and `open`
   from Blizzard's role icons in `assets/roles/`; `/ow queue` shows them in place of `T:`/`D:`/`S:`
   once uploaded with the same script.

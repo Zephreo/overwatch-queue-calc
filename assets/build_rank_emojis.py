@@ -1,14 +1,20 @@
 """Builds one Discord emoji per competitive rank, e.g. rank_emojis/diamond2.png, plus
-one per division without a number, e.g. rank_emojis/diamond.png.
+one per division without a number, e.g. rank_emojis/diamond.png, and rank_emojis/unranked.png.
 
 Each rank emoji is the division badge with the tier's number hexagon (cut out of the
 winged tier badge) in the bottom-right corner, sized so the number can still be
-read at Discord's 22px inline emoji size. Division emojis are just the badge.
+read at Discord's 22px inline emoji size. Division emojis are just the badge. The
+unranked emoji is the winged Competitive crest in solid grey.
 
 The images in ranks/ are Blizzard's career profile icons, the same ones OverFast
 returns as 'rank_icon' and 'tier_icon' (Champion is 'Rank_UltimateTier'):
 	https://static.playoverwatch.com/images/pages/career/icons/rank/Rank_<Division>Tier.<hash>.png
 	https://static.playoverwatch.com/images/pages/career/icons/rank/TierDivision_<n>.<hash>.png
+except ranks/competitive.png, the crest from the in-game menus, which Blizzard doesn't
+publish on its own. It was rendered from an SVG of the crest (checked against a 313px in-game
+screenshot, which it matches to within the screenshot's noise), with the left half mirrored onto
+the right so both sides match exactly. The Top 500 badge is the same crest but drawn wider, so it
+can't stand in for this.
 
 Usage: python build_rank_emojis.py  (needs Pillow)
 """
@@ -28,6 +34,9 @@ SIZE = 128  # Discord's largest emoji display size
 BADGE_SIZE = 108  # Longest side of the division badge
 DIVISION_BADGE_SIZE = 124  # Longest side of the badge in a division emoji, which has no number to make room for
 HEXAGON_HEIGHT = 80  # Big enough for the number to read at 22px
+
+UNRANKED_WIDTH = 124  # Width of the crest in the unranked emoji; it's wider than it's tall
+UNRANKED_COLOUR = (148, 155, 164)  # Mid grey, readable on Discord's dark and light themes
 
 # Where the number hexagon sits in the 174x80 tier badge, and its outline
 # (pointy top and bottom), used to cut off the wings either side.
@@ -65,13 +74,24 @@ def division_emoji(division: str) -> Image.Image:
 	canvas.alpha_composite(badge, ((SIZE - badge.width) // 2, (SIZE - badge.height) // 2))
 	return canvas
 
+def unranked_emoji() -> Image.Image:
+	"""The Competitive crest in solid grey."""
+	alpha = Image.open(SOURCE_DIR / 'competitive.png').getchannel('A')
+	alpha = alpha.resize((UNRANKED_WIDTH, round(alpha.height * UNRANKED_WIDTH / alpha.width)), Image.LANCZOS)
+	crest = Image.new('RGBA', alpha.size, UNRANKED_COLOUR)
+	crest.putalpha(alpha)
+	canvas = Image.new('RGBA', (SIZE, SIZE))
+	canvas.alpha_composite(crest, ((SIZE - crest.width) // 2, (SIZE - crest.height) // 2))
+	return canvas
+
 def main() -> None:
 	OUTPUT_DIR.mkdir(exist_ok=True)
 	for division in DIVISIONS:
 		division_emoji(division).save(OUTPUT_DIR / f'{division}.png', optimize=True)
 		for tier in TIERS:
 			rank_emoji(division, tier).save(OUTPUT_DIR / f'{division}{tier}.png', optimize=True)
-	print(f"Wrote {len(DIVISIONS) * (len(TIERS) + 1)} emojis to {OUTPUT_DIR}")
+	unranked_emoji().save(OUTPUT_DIR / 'unranked.png', optimize=True)
+	print(f"Wrote {len(DIVISIONS) * (len(TIERS) + 1) + 1} emojis to {OUTPUT_DIR}")
 
 if __name__ == '__main__':
 	main()

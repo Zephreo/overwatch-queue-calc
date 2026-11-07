@@ -40,6 +40,10 @@ def join_within_limit(blocks: list[str], separator: str = '\n\n') -> list[str]:
 			messages.append(block)
 	return messages
 
+class Filler(str):
+	"""A pick that only fills a gap in the grid (see Overwatch._lay_out), e.g. 'Unranked' where an account has no
+	rank for a role: shown where a pick after it on its line needs it to keep its column, left out at a line's end."""
+
 def account_name(player_id: str) -> str:
 	"""'Name-1234' -> 'Name'."""
 	name, sep, _ = player_id.rpartition('-')
@@ -87,13 +91,20 @@ class Overwatch(commands.Cog):
 		name = f'{rank.division}{rank.tier}'
 		return self.app_emojis.get(name, f':{name}:')
 
-	def _format_ranks(self, ranks: dict[str, Rank]) -> str:
-		"""':tank::diamond: Diamond 4, :damage::emerald: Emerald 1', or 'Tank Diamond 4, ...' without the emojis."""
-		def describe(role: str, rank: Rank) -> str:
-			icons = self.app_emojis.get(role, '') + self.app_emojis.get(rank.division, '')
-			label = str(rank) if role in self.app_emojis else f"{role.title()} {rank}"
-			return f"{icons} {label}" if icons else label
-		return ', '.join(describe(role, rank) for role, rank in ranks.items())
+	def _rank_pick(self, role: str, rank: Rank | None) -> str:
+		"""':tank::diamond4: Diamond 4', or 'T: Diamond 4' without the emojis. No rank gives a Filler,
+		':tank::unranked: Unranked'."""
+		if rank is None:
+			return Filler(f"{(self.role_label(role) + self.app_emojis.get('unranked', '')).rstrip()} Unranked")
+		icons = self.role_label(role) + self.app_emojis.get(f'{rank.division}{rank.tier}', '')
+		return f"{icons.rstrip()} {rank}"
+
+	@staticmethod
+	def _chat_width(interaction: discord.Interaction) -> float | None:
+		"""How wide a reply's lines can be, in px. A voice channel's chat opens in a narrow panel beside the
+		call, so lines there are fitted to it. Other channels are wide enough not to need it (None)."""
+		in_voice = getattr(interaction.channel, 'type', None) in (discord.ChannelType.voice, discord.ChannelType.stage_voice)
+		return CHAT_WIDTH if in_voice else None
 
 	def role_label(self, role: str) -> str:
 		"""The role's application emoji (see assets/upload_emojis.py), or 'T: ' etc. if it's missing."""
@@ -117,37 +128,46 @@ class Overwatch(commands.Cog):
 			lookups = [(tag, target.id) for tag in battletags]
 
 		await interaction.response.defer(thinking=True)
-		blocks = await asyncio.gather(*(self._describe_ranks(tag, user_id) for tag, user_id in lookups))
-		for message in join_within_limit(blocks):
+		accounts = await asyncio.gather(*(self._account_ranks(tag, user_id) for tag, user_id in lookups))
+		for message in join_within_limit(self._format_accounts(accounts, self._chat_width(interaction))):
 			# The BattleTag is user input, so never let it ping anyone.
 			await interaction.followup.send(message, allowed_mentions=discord.AllowedMentions.none())
 
-	async def _describe_ranks(self, battletag: str, user_id: int | None = None) -> str:
-		"""An account's ranks, e.g.
+	async def _account_ranks(self, battletag: str, user_id: int | None = None) -> list[str | dict[str, Rank]]:
+		"""An account's lines for /ow rank: text, and its ranks by role for _format_accounts to lay out, e.g.
 
-			**Nacho#12476** (Season 25)
-			:tank::diamond: Diamond 1, :damage::master: Master 4
+			['**Nacho#12476** (Season 25)', {'tank': Rank('diamond', 1), 'damage': Rank('master', 4), ...}]
 
-		Given the user it's linked to, their overrides silently replace OverFast's PC ranks.
+		Console ranks, if any, get a line of their own after a 'Console (Season 25)' line. Given the user the
+		account is linked to, their overrides silently replace OverFast's PC ranks.
 		"""
 		summary, error = await self._fetch_summary(battletag, user_id)
 		ranks, _ = self._effective_ranks(user_id, battletag, summary)
+		console = summary.console.roles() if summary and summary.console else {}
+		if not ranks and not console:
+			if isinstance(error, PlayerNotFound):
+				return [f"**{battletag}**: profile is private"]
+			if error:
+				return [f"**{battletag}**: couldn't reach the OverFast API, try again later"]
+			return [f"**{battletag}**: no competitive ranks, the profile may be private"]
 
-		lines = []
-		season = ""
+		season = f" (Season {summary.pc.season})" if ranks and summary and summary.pc and summary.pc.season else ""
+		lines: list[str | dict[str, Rank]] = [f"**{battletag}**{season}"]
 		if ranks:
-			lines.append(self._format_ranks(ranks))
-			if summary and summary.pc and summary.pc.season:
-				season = f" (Season {summary.pc.season})"
-		if summary and summary.console and (roles := summary.console.roles()):
-			lines.append(f"Console (Season {summary.console.season}): {self._format_ranks(roles)}")
-		if lines:
-			return '\n'.join([f"**{battletag}**{season}", *lines])
-		if isinstance(error, PlayerNotFound):
-			return f"**{battletag}**: profile is private"
-		if error:
-			return f"**{battletag}**: couldn't reach the OverFast API, try again later"
-		return f"**{battletag}**: no competitive ranks, the profile may be private"
+			lines.append(ranks)
+		if console:
+			lines += [f"Console (Season {summary.console.season})", console]
+		return lines
+
+	def _format_accounts(self, accounts: list[list[str | dict[str, Rank]]], max_width: float | None = None) -> list[str]:
+		"""Each account's lines from _account_ranks as one block of text. The ranks are lined up in columns
+		down the whole reply, one per role, as /ow queue lines up its picks (see _lay_out): a role an account
+		has no rank for shows as Unranked where a rank after it on its line needs it to stay under its role,
+		and is left out at a line's end."""
+		rows = [line for lines in accounts for line in lines if isinstance(line, dict)]
+		roles = [role for role in ROLES if any(role in row for row in rows)]
+		laid_out = iter(self._lay_out([[[self._rank_pick(role, row.get(role)) for role in roles]] for row in rows], max_width))
+		return ['\n'.join(text for line in lines for text in (next(laid_out) if isinstance(line, dict) else [line])) for lines in accounts]
 
 	async def _player_id(self, battletag: str, user_id: int | None = None) -> str:
 		"""What to look a BattleTag up by on OverFast: its exact Blizzard player ID, so other
@@ -270,10 +290,7 @@ class Overwatch(commands.Cog):
 				problems.append(f"You have no PC {ROLE_NAMES[prefer]} rank on any linked account")
 		configurations = group_configurations(options, mode)
 		closest = [] if configurations else closest_configurations(options, mode)
-		# A voice channel's chat opens in a narrow panel beside the call, so lines there are fitted
-		# to it. Other channels are wide enough for each result on one line.
-		in_voice = getattr(interaction.channel, 'type', None) in (discord.ChannelType.voice, discord.ChannelType.stage_voice)
-		message = self._format_queue(configurations, closest, members, problems, interaction.user.id, prefer, CHAT_WIDTH if in_voice else None)
+		message = self._format_queue(configurations, closest, members, problems, interaction.user.id, prefer, self._chat_width(interaction))
 		await interaction.followup.send(message, allowed_mentions=discord.AllowedMentions.none())
 
 	async def _member_rank_options(self, member: discord.User | discord.Member, mode: Queue) -> tuple[list[RankOption], list[str]]:
@@ -375,7 +392,9 @@ class Overwatch(commands.Cog):
 		text_width.padding): the nth pick on every line, in every result, starts the same distance from the
 		left, so the columns line up down the whole reply, wrapped lines included.
 
-		results holds each result's picks grouped by role (see _arrange). Lines break every few
+		results holds each result's picks grouped by role (see _arrange), the same number in every result. A
+		pick can be a Filler, which keeps the picks after it on its line in their columns and is left out at a
+		line's end. Lines break every few
 		picks, as few lines as keep each within max_width px so Discord never wraps one itself, spread as
 		evenly as that allows (with no max_width each result is one line). If that takes at least as many lines as there are roles, each role
 		gets a line of its own instead, as long as every role fits on one and every result has the same number
@@ -407,8 +426,14 @@ class Overwatch(commands.Cog):
 			column_starts = starts(layout)
 			return max_width is None or max(line_end(column_starts, line) for lines in layout for line in lines) + space / 2 <= max_width
 
+		def trimmed(lines: list[list[str]]) -> list[list[str]]:
+			"""The lines without fillers at their ends, which would only push the line's end along, and any
+			line left empty."""
+			lines = [line[:max((i + 1 for i, pick in enumerate(line) if not isinstance(pick, Filler)), default=0)] for line in lines]
+			return [line for line in lines if line]
+
 		def every(per_line: int) -> list[list[list[str]]]:
-			return [[row[first:first + per_line] for first in range(0, picks, per_line)] for row in rows]
+			return [trimmed([row[first:first + per_line] for first in range(0, picks, per_line)]) for row in rows]
 
 		per_line = picks
 		while per_line > 1 and not fits(every(per_line)):
@@ -418,7 +443,7 @@ class Overwatch(commands.Cog):
 		layout = every(even) if fits(every(even)) else every(per_line)
 		# Only the picks' lines count here; notes go after them either way. Every result needs the same number
 		# of picks in each role, or their lines would be different shapes and players would jump between them.
-		by_role = [list(roles) for roles in results]
+		by_role = [trimmed(list(roles)) for roles in results]
 		same_shape = len({tuple(map(len, roles)) for roles in by_role}) == 1
 		if len(layout[0]) > 1 and same_shape and len(by_role[0]) <= len(layout[0]) and fits(by_role):
 			layout = by_role
@@ -434,7 +459,7 @@ class Overwatch(commands.Cog):
 			for line_picks in lines:
 				text = ''
 				for column, pick in enumerate(line_picks):
-					if text:
+					if column:
 						text += padding(column_starts[column] - line_width(text))
 					text += pick
 				texts.append(text)
@@ -616,7 +641,8 @@ class Overwatch(commands.Cog):
 			await interaction.response.send_message(f"{target.display_name} has no linked Overwatch accounts.", ephemeral=ephemeral(interaction))
 			return
 		await interaction.response.defer(ephemeral=ephemeral(interaction), thinking=True)
-		blocks = await asyncio.gather(*(self._describe_ranks(tag, target.id) for tag in tags))
+		accounts = await asyncio.gather(*(self._account_ranks(tag, target.id) for tag in tags))
+		blocks = self._format_accounts(accounts, self._chat_width(interaction))
 		blocks[0] = f"{target.display_name}'s Overwatch accounts:\n{blocks[0]}"
 		for message in join_within_limit(blocks):
 			await interaction.followup.send(message, ephemeral=ephemeral(interaction))
