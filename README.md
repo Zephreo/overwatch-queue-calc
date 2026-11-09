@@ -36,7 +36,11 @@ their global display names. `/ow account add|remove|override` change things, so 
   `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or
   `support`, role queue only) shows only the groups where you play that role, and adds you to the group if you
   didn't mention yourself. `prefer: open` is the same as `mode: open`. If none can, shows the 3 closest matchups and how many divisions
-  apart they are. Within each role (roles stay in order: tank, damage, support), picks are ordered so each
+  apart they are. Results come most interesting first (`grouping.most_interesting_first`): each next one
+  is the one that shows the most the ones above it haven't, first the roles each player can play and the
+  accounts they can play on, then each account with each role, then pairs of players' picks seen together
+  for the first time (two changes shown apart, then both at once). Ties go to the tightest rank spread, and
+  only as many as fit in the message are shown. Within each role (roles stay in order: tank, damage, support), picks are ordered so each
   player keeps the same place in every result where they can, e.g. all of one player's accounts down one
   column. Picks are lined up in columns across results, padded with spaces from the host's
   `text_width.padding`. In a voice (or stage) channel's chat, which opens in a narrow panel, results too wide for

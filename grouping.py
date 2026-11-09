@@ -17,6 +17,8 @@ and 2 support; open queue uses their open queue rank in any role.
 RANK_RULES.md records the in-game examples these limits are worked out from.
 """
 
+import heapq
+import itertools
 from collections import Counter
 from dataclasses import dataclass
 from typing import Callable, Iterable, Iterator, Literal, Mapping, Sequence
@@ -123,6 +125,62 @@ def group_configurations(
 	results = list(_search(options, queue, role_limits, lambda lowest, highest: highest.value - lowest.value > max_spread(highest, queue)))
 	results.sort(key=lambda config: config.spread)
 	return results
+
+def most_interesting_first(configurations: Sequence[GroupConfiguration]) -> Iterator[int]:
+	"""Yields the configurations' indexes, each next the one that shows the most the ones before it haven't.
+
+	What a configuration shows, most telling first:
+	1. the roles each player can play, and the accounts they can play on;
+	2. each player's account and role together (e.g. tank on their second account, having seen both already);
+	3. two players' picks together, e.g. two changes seen in different configurations, now in the same one,
+	   showing they can happen at once.
+	Configurations are compared on the first of these, then the next, and so on. Ties keep the order given
+	(group_configurations gives tightest spread first), as do all the rest once nothing new is left.
+	"""
+	# Each configuration's features, per kind above, as ints. Options are shared between configurations,
+	# so each player's option is worked out once.
+	ids: dict[object, int] = {}
+	option_features: dict[tuple[int, int], tuple[int, int, int]] = {}
+	features: list[tuple[list[int], list[int], list[int]]] = []
+	for config in configurations:
+		played, picked = [], []
+		for user, option in config.picks.items():
+			key = (user, id(option))
+			if key not in option_features:
+				option_features[key] = (ids.setdefault((user, 'role', option.role), len(ids)),
+					ids.setdefault((user, 'account', option.player_id), len(ids)),
+					ids.setdefault((user, option.player_id, option.role), len(ids)))
+			role, account, pick = option_features[key]
+			played += (role, account)
+			picked.append(pick)
+		picked.sort()  # So a pair is the same int whichever order the players come in
+		pairs = [first << 32 | second for first, second in itertools.combinations(picked, 2)]
+		features.append((played, picked, pairs))
+
+	# Lazy greedy: what a configuration would show can only shrink as others are picked, so each is only
+	# scored again when it reaches the top, and is picked if it still beats the next one's last score.
+	# Scores are negated, so the most new comes first, and the heap holds the best each could still be.
+	seen_played, seen_picked, seen_pairs = set(), set(), set()
+	heap = [((-len(played), -len(picked), -len(pairs)), index) for index, (played, picked, pairs) in enumerate(features)]
+	heapq.heapify(heap)
+	while heap:
+		if not any(heap[0][0]):
+			yield from sorted(index for _, index in heap)  # Nothing new left anywhere
+			return
+		_, index = heapq.heappop(heap)
+		played, picked, pairs = features[index]
+		score = (len(seen_played.intersection(played)) - len(played), -len(picked), -len(pairs))
+		if heap and score[0] > heap[0][0][0]:
+			heapq.heappush(heap, (score, index))  # Already behind on the first kind, so the rest can wait
+			continue
+		score = (score[0], len(seen_picked.intersection(picked)) - len(picked), len(seen_pairs.intersection(pairs)) - len(pairs))
+		if heap and (score, index) > heap[0]:
+			heapq.heappush(heap, (score, index))
+			continue
+		yield index
+		seen_played.update(played)
+		seen_picked.update(picked)
+		seen_pairs.update(pairs)
 
 def closest_configurations(
 	options: Mapping[int, Sequence[RankOption]],

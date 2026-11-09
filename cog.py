@@ -3,7 +3,7 @@ import itertools
 import logging
 import re
 import time
-from typing import Literal
+from typing import Iterable, Literal
 import aiohttp
 import discord
 from discord import app_commands
@@ -11,7 +11,7 @@ from discord.ext import commands
 from text_width import CHAT_WIDTH, line_width, padding, text_width  # The host's, in status-updater/text_width/
 from util import admins_only, ephemeral  # The host's util.py
 from .grouping import (MAX_GROUP_SIZE, GroupConfiguration, Queue, RankOption, closest_configurations, group_configurations,
-	rank_options)
+	most_interesting_first, rank_options)
 from .overfast import (DIVISIONS, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
 	Rank, normalize_battletag, to_player_id)
 from .blizzard import resolve_player_id
@@ -345,26 +345,29 @@ class Overwatch(commands.Cog):
 			header = f"You can play {'/'.join(ROLE_NAMES[role] for role in ROLES if role in sender_roles)} in the following:\n"
 		else:
 			header = "These players can queue together in the following:\n"
-		# Configurations that read the same (e.g. differing only in a role nobody sees) are shown once.
-		by_text: dict[tuple[tuple[str, ...], ...], list[list[tuple[int, str]]]] = {}
+		# Configurations that read the same (e.g. accounts with the same name) are shown once.
+		by_text: dict[tuple[tuple[str, ...], ...], tuple[GroupConfiguration, list[list[tuple[int, str]]]]] = {}
 		for config in configurations:
 			roles = self._configuration_picks(config, members)
-			by_text.setdefault(tuple(tuple(text for _, text in role) for role in roles), roles)
+			by_text.setdefault(tuple(tuple(text for _, text in role) for role in roles), (config, roles))
 		unique = list(by_text.values())
-		# There can be thousands, but only a few fit in a message, and laying them out takes a while.
-		fitting = unique[:self._most_that_fit(unique)]
+		# The most interesting first: each shows the most the ones above it don't (roles, accounts, then
+		# combinations). There can be thousands, but only a few fit in a message, so only those are worked out.
+		ordered = (unique[index][1] for index in most_interesting_first([config for config, _ in unique]))
+		fitting = self._fitting(ordered)
 		return self._join_results(header, self._lay_out(self._arrange(fitting), max_width), footer, len(unique))
 
 	@staticmethod
-	def _most_that_fit(results: list[list[list[tuple[int, str]]]]) -> int:
-		"""How many of the results could possibly fit in one message: each pick takes at least its text and
-		a space or newline, and laying them out only adds padding. At least one."""
-		length = 0
-		for count, roles in enumerate(results):
+	def _fitting(results: Iterable[list[list[tuple[int, str]]]]) -> list[list[list[tuple[int, str]]]]:
+		"""The results, in order, that could possibly fit in one message: each pick takes at least its text
+		and a space or newline, and laying them out only adds padding. At least one."""
+		fitting, length = [], 0
+		for roles in results:
 			length += sum(len(text) + 1 for role in roles for _, text in role)
-			if count and length > MESSAGE_LIMIT:
-				return count
-		return len(results)
+			if fitting and length > MESSAGE_LIMIT:
+				break
+			fitting.append(roles)
+		return fitting
 
 	def _join_results(self, header: str, results: list[list[str]], footer: str, total: int | None = None) -> str:
 		"""The header, each result's lines, then the footer. Results get a blank line between
@@ -374,8 +377,8 @@ class Overwatch(commands.Cog):
 		total = len(results) if total is None else total
 		separator = '\n\n' if any(len(lines) > 1 for lines in results) else '\n'
 		blocks = ['\n'.join(lines) for lines in results]
-		# Keep within Discord's message limit. Results come tightest spread first,
-		# so the ones cut off are the least even.
+		# Keep within Discord's message limit. Results come most interesting (or closest) first,
+		# so the ones cut off matter least.
 		budget = MESSAGE_LIMIT - len(header) - len(footer) - 40
 		shown = []
 		for block in blocks:
@@ -477,7 +480,7 @@ class Overwatch(commands.Cog):
 		Each player gets a home position (counting picks across the roles in order): the one-each assignment
 		that the most results can honour, since a result can put a player anywhere among their role's
 		positions. Each result then puts every player it can at home, and the rest in the order of their
-		homes. Pass only the results that can be shown (see _most_that_fit), so ones cut off can't shape them.
+		homes. Pass only the results that can be shown (see _fitting), so ones cut off can't shape them.
 		"""
 		if not results:
 			return []
