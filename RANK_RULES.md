@@ -45,9 +45,14 @@ Where the numbers come from:
   below is 7", then narrowed to Platinum after example 1. Not confirmed by an
   example yet.
 - **Emerald is 6 (role queue):** example 1 shows it's less than 7.
+- **Diamond is 6 (role queue):** example 2 shows it's at least 6.
 
-Unknowns worth testing: whether Platinum really allows 7, and whether any of the
-Diamond and above limits are wrong.
+Unknowns worth testing: whether Platinum really allows 7, whether Diamond allows 7,
+and whether any of the Master and above limits are wrong.
+
+Ranks here are the ones the game shows (e.g. at the start of the match), which can be
+ahead of OverFast: a player's profile can take a while to show a new rank. Until it
+does, `/ow account override` makes the bot use the right one.
 
 ## Examples
 
@@ -64,3 +69,18 @@ Diamond and above limits are wrong.
 Highest Emerald 2 (23), lowest Platinum 4 (16): **gap 7**. The game refused it,
 so a group topped by Emerald allows less than 7. The rule was "Emerald or below
 is 7", which said this group could queue; it became "Platinum or below is 7".
+
+### 2. Role queue: could queue (2026-11-09)
+
+| Role    | Account       | Rank       | Value |
+|---------|---------------|------------|-------|
+| Tank    | Zephreo       | Emerald 4  | 21    |
+| Damage  | vDeixo        | Platinum 1 | 19    |
+| Damage  | alphacow#3711 | Diamond 5  | 25    |
+| Support | IsoBlackJack  | Emerald 4  | 21    |
+| Support | Abran         | Emerald 1  | 24    |
+
+Highest Diamond 5 (25), lowest Platinum 1 (19): **gap 6**. The game let it queue,
+so a group topped by Diamond allows at least 6, as the rules already said. The bot
+still said they couldn't, because OverFast had vDeixo's damage at Platinum 2 (18),
+one division behind the game, which made the gap 7.

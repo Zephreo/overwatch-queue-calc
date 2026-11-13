@@ -25,7 +25,7 @@ QUEUE_NAMES = {'role': 'role queue', 'open': 'open queue'}
 PreferredRole = Literal['tank', 'damage', 'support', 'open']  # 'open' is the same as mode 'open'
 QUEUE_DESCRIPTION = "Show which accounts and roles let these players queue together"
 QUEUE_PARAMS = {
-	'players': "The players to queue with, as mentions, e.g. @Alex @Alphacow",
+	'players': "The players to queue with, as mentions, e.g. @Alex @Alphacow. In a voice chat: the call by default",
 	'mode': "Role queue (5v5, the default) or open queue (6v6)",
 	'prefer': "Only show groups where you play this role (adds you if not mentioned). Open = open queue",
 }
@@ -100,11 +100,15 @@ class Overwatch(commands.Cog):
 		return f"{icons.rstrip()} {rank}"
 
 	@staticmethod
-	def _chat_width(interaction: discord.Interaction) -> float | None:
+	def _in_call_chat(interaction: discord.Interaction) -> bool:
+		"""Whether the command was run in a voice (or stage) channel's chat."""
+		return getattr(interaction.channel, 'type', None) in (discord.ChannelType.voice, discord.ChannelType.stage_voice)
+
+	@classmethod
+	def _chat_width(cls, interaction: discord.Interaction) -> float | None:
 		"""How wide a reply's lines can be, in px. A voice channel's chat opens in a narrow panel beside the
 		call, so lines there are fitted to it. Other channels are wide enough not to need it (None)."""
-		in_voice = getattr(interaction.channel, 'type', None) in (discord.ChannelType.voice, discord.ChannelType.stage_voice)
-		return CHAT_WIDTH if in_voice else None
+		return CHAT_WIDTH if cls._in_call_chat(interaction) else None
 
 	def role_label(self, role: str) -> str:
 		"""The role's application emoji (see assets/upload_emojis.py), or 'T: ' etc. if it's missing."""
@@ -230,26 +234,30 @@ class Overwatch(commands.Cog):
 	# Slash commands can't have aliases, so 'q' and 'queue' are two commands sharing one implementation.
 	@group.command(name='queue', description=QUEUE_DESCRIPTION)
 	@app_commands.describe(**QUEUE_PARAMS)
-	async def queue(self, interaction: discord.Interaction, players: str, mode: Queue = 'role', prefer: PreferredRole | None = None) -> None:
+	async def queue(self, interaction: discord.Interaction, players: str | None = None, mode: Queue = 'role', prefer: PreferredRole | None = None) -> None:
 		await self._queue(interaction, players, mode, prefer)
 
 	@group.command(name='q', description=QUEUE_DESCRIPTION)
 	@app_commands.describe(**QUEUE_PARAMS)
-	async def q(self, interaction: discord.Interaction, players: str, mode: Queue = 'role', prefer: PreferredRole | None = None) -> None:
+	async def q(self, interaction: discord.Interaction, players: str | None = None, mode: Queue = 'role', prefer: PreferredRole | None = None) -> None:
 		await self._queue(interaction, players, mode, prefer)
 
 	@group.command(name='oq', description="Show which accounts let these players open queue together")
 	@app_commands.describe(players=QUEUE_PARAMS['players'])
-	async def oq(self, interaction: discord.Interaction, players: str) -> None:
+	async def oq(self, interaction: discord.Interaction, players: str | None = None) -> None:
 		await self._queue(interaction, players, 'open', None)
 
-	async def _queue(self, interaction: discord.Interaction, players: str, mode: Queue, prefer: PreferredRole | None) -> None:
+	async def _queue(self, interaction: discord.Interaction, players: str | None, mode: Queue, prefer: PreferredRole | None) -> None:
 		if prefer == 'open':
 			# Open queue has no fixed roles, so preferring open just means open queue.
 			mode, prefer = 'open', None
-		user_ids = list(dict.fromkeys(int(user_id) for user_id in MENTION.findall(players)))
-		if not user_ids:
-			await interaction.response.send_message("Mention the players to queue with, e.g. `@Alex @Alphacow`.", ephemeral=ephemeral(interaction))
+		if players:
+			user_ids = list(dict.fromkeys(int(user_id) for user_id in MENTION.findall(players)))
+			problem = None if user_ids else "Mention the players to queue with, e.g. `@Alex @Alphacow`."
+		else:
+			user_ids, problem = self._players_in_call(interaction)
+		if problem:
+			await interaction.response.send_message(problem, ephemeral=ephemeral(interaction))
 			return
 		if prefer and mode == 'open':
 			await interaction.response.send_message("`prefer` only works in role queue, open queue has no fixed roles.", ephemeral=ephemeral(interaction))
@@ -259,8 +267,13 @@ class Overwatch(commands.Cog):
 			# Preferring a role means you're playing, so you're in the group without mentioning yourself.
 			user_ids.insert(0, interaction.user.id)
 		if len(user_ids) > MAX_GROUP_SIZE[mode]:
-			including = ", including you" if added_sender else ""
-			await interaction.response.send_message(f"{QUEUE_NAMES[mode].capitalize()} groups can have at most {MAX_GROUP_SIZE[mode]} players{including}.", ephemeral=ephemeral(interaction))
+			if players:
+				including = ", including you" if added_sender else ""
+				too_many = f"{QUEUE_NAMES[mode].capitalize()} groups can have at most {MAX_GROUP_SIZE[mode]} players{including}."
+			else:
+				too_many = (f"{len(user_ids)} people{' including you' if added_sender else ''} in this call have linked accounts, but {QUEUE_NAMES[mode]} "
+					f"groups can have at most {MAX_GROUP_SIZE[mode]} players. Mention the players to queue with, e.g. `@Alex @Alphacow`.")
+			await interaction.response.send_message(too_many, ephemeral=ephemeral(interaction))
 			return
 
 		await interaction.response.defer(thinking=True)
@@ -292,6 +305,23 @@ class Overwatch(commands.Cog):
 		closest = [] if configurations else closest_configurations(options, mode)
 		message = self._format_queue(configurations, closest, members, problems, interaction.user.id, prefer, self._chat_width(interaction))
 		await interaction.followup.send(message, allowed_mentions=discord.AllowedMentions.none())
+
+	def _players_in_call(self, interaction: discord.Interaction) -> tuple[list[int], str | None]:
+		"""For /ow queue with no players given: in a voice channel's chat, everyone in the call who has a linked
+		account, you first. Otherwise, or if there's nobody, why not, as the reply to send instead."""
+		mention = "Mention the players to queue with, e.g. `@Alex @Alphacow`"
+		if not self._in_call_chat(interaction):
+			return [], f"{mention}, or run it in a voice channel's chat to queue with the people in the call."
+		call = self.bot.get_channel(interaction.channel_id)
+		if not isinstance(call, (discord.VoiceChannel, discord.StageChannel)):
+			return [], f"I can't see who's in this call, since the bot isn't in this server. {mention}."
+		in_call = sorted((member for member in call.members if not member.bot), key=lambda member: member.id != interaction.user.id)
+		if not in_call:
+			return [], f"Nobody's in this call. {mention}."
+		linked = [member.id for member in in_call if self.config.get_battletags(member.id)]
+		if not linked:
+			return [], f"Nobody in this call has a linked Overwatch account (`/ow account add`). {mention}."
+		return linked, None
 
 	async def _member_rank_options(self, member: discord.User | discord.Member, mode: Queue) -> tuple[list[RankOption], list[str]]:
 		"""Every account/role a member could play in this queue, plus anything that went wrong fetching them."""

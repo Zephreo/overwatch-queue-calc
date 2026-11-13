@@ -32,7 +32,9 @@ their global display names. `/ow account add|remove|override` change things, so 
   account has no rank for shows as Unranked (with the `unranked` emoji) where a rank after it on the line needs
   it to stay in its column, and is left out at a line's end. In a voice channel's chat lines too wide for it are broken, e.g. tank and
   damage on one line, support and open queue under them
-- `/ow q|queue players [mode] [prefer]` - Which linked accounts and roles let the mentioned players (e.g. `@Alex @Alphacow`) queue together.
+- `/ow q|queue [players] [mode] [prefer]` - Which linked accounts and roles let the mentioned players (e.g. `@Alex @Alphacow`) queue together.
+  Left empty in a voice (or stage) channel's chat, `players` is everyone in that call with a linked account (not
+  bots), you first; anywhere else it has to be given. The bot has to be in the server to see who's in the call.
   `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or
   `support`, role queue only) shows only the groups where you play that role, and adds you to the group if you
   didn't mention yourself. `prefer: open` is the same as `mode: open`. If none can, shows the 3 closest matchups and how many divisions
@@ -49,7 +51,7 @@ their global display names. `/ow account add|remove|override` change things, so 
   as many lines as there are roles anyway, each role gets a line (tank, damage, support) if every role
   fits on one and every result has the same number of picks in each role (e.g. full 5-stacks), with a
   closest matchup's note after them. Elsewhere each result is one line
-- `/ow oq players` - `/ow q` in open queue, with no `mode` or `prefer`
+- `/ow oq [players]` - `/ow q` in open queue, with no `mode` or `prefer`
 - `/ow account add|remove|list [member]` - Link Overwatch accounts to your Discord account, or another member's;
   `list` shows each account's PC ranks, lined up as in `/ow rank`. Accounts OverFast can't see are still linked and shown as having a
   private profile; set their ranks with `/ow account override`
