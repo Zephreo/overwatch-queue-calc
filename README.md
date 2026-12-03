@@ -67,8 +67,8 @@ their global display names. `/ow account add|remove|override` change things, so 
   `overfast.py` is a Python port of the rank parts of its `OverfastClient.java`.
   `Rank.value` maps a rank to 0 (Bronze 5) to 44 (Champion 1) for calculations.
 - `grouping.py` works out which account/role picks let a set of players queue together,
-  using the rank-spread limits for the group's highest rank. Role queue: 7 divisions for Platinum
-  or below, 6 for Emerald and Diamond, 4 for Master, 3 for Grandmaster, 2 for Champion. Open queue:
+  using the rank-spread limits for the group's highest rank. Role queue: 6 divisions below
+  Master, 4 for Master, 3 for Grandmaster, 2 for Champion. Open queue:
   10 below Master, 7 for Master, 3 for Grandmaster, 2 for Champion. Used by `/ow queue`.
   `RANK_RULES.md` records the in-game examples the limits are worked out from.
 - Rank emojis: `assets/build_rank_emojis.py` builds one per rank (e.g. `diamond2`, used by every

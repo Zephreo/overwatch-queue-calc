@@ -26,9 +26,7 @@ rank minus its lowest, and the most it's allowed (inclusive) depends on its
 
 | Highest rank      | Role queue (5v5) | Open queue (6v6) |
 |-------------------|------------------|------------------|
-| Platinum or below | 7                | 10               |
-| Emerald           | 6                | 10               |
-| Diamond           | 6                | 10               |
+| Diamond or below  | 6                | 10               |
 | Master            | 4                | 7                |
 | Grandmaster       | 3                | 3                |
 | Champion          | 2                | 2                |
@@ -41,13 +39,13 @@ Where the numbers come from:
 
 - **Original table:** role queue 6 below Master, 4 Master, 3 Grandmaster,
   2 Champion; open queue 10 below Master, 7 Master, 3 Grandmaster, 2 Champion.
-- **Platinum or below is 7 (role queue):** set by hand. First it was "Emerald or
-  below is 7", then narrowed to Platinum after example 1. Not confirmed by an
-  example yet.
+- **Platinum or below is 6 (role queue):** for a while it was 7, set by hand and never
+  confirmed: first "Emerald or below is 7", narrowed to Platinum after example 1.
+  Example 3 shows Platinum allows less than 7, so it's back to the original 6.
 - **Emerald is 6 (role queue):** example 1 shows it's less than 7.
 - **Diamond is 6 (role queue):** example 2 shows it's at least 6.
 
-Unknowns worth testing: whether Platinum really allows 7, whether Diamond allows 7,
+Unknowns worth testing: whether Gold or below allows 7, whether Diamond allows 7,
 and whether any of the Master and above limits are wrong.
 
 Ranks here are the ones the game shows (e.g. at the start of the match), which can be
@@ -84,3 +82,17 @@ Highest Diamond 5 (25), lowest Platinum 1 (19): **gap 6**. The game let it queue
 so a group topped by Diamond allows at least 6, as the rules already said. The bot
 still said they couldn't, because OverFast had vDeixo's damage at Platinum 2 (18),
 one division behind the game, which made the gap 7.
+
+### 3. Role queue: couldn't queue (2026-11-27)
+
+| Role    | Account      | Rank       | Value |
+|---------|--------------|------------|-------|
+| Tank    | vDeixo       | Platinum 2 | 18    |
+| Damage  | Abran        | Platinum 3 | 17    |
+| Damage  | IsoBlackJack | Gold 4     | 11    |
+| Support | NightRaven   | Gold 4     | 11    |
+
+Highest Platinum 2 (18), lowest Gold 4 (11): **gap 7**. The game refused it, so a
+group topped by Platinum allows less than 7. The rule was "Platinum or below is 7",
+which said this group could queue; role queue below Master became 6 throughout.
+These ranks are the ones `/ow q` showed (OverFast's), not checked against the game.

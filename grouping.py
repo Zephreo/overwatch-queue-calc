@@ -5,8 +5,7 @@ division. Players can group when the gap between the group's highest and lowest
 rank is within the limit for that highest rank (inclusive), which depends on the queue:
 
 	Highest rank        Role queue (5v5)   Open queue (6v6)
-	Platinum or below   7 divisions        10 divisions
-	Emerald, Diamond    6 divisions        10 divisions
+	Diamond or below    6 divisions        10 divisions
 	Master              4 divisions        7 divisions
 	Grandmaster         3 divisions        3 divisions
 	Champion            2 divisions        2 divisions
@@ -29,8 +28,7 @@ Queue = Literal['role', 'open']
 # Per queue: (Rank.value the highest rank starts at, max gap), checked top down. The gaps
 # must never grow as the highest rank goes up, since the searches below rely on that.
 SPREAD_LIMITS: dict[str, tuple[tuple[int, int], ...]] = {
-	'role': ((Rank('champion', 5).value, 2), (Rank('grandmaster', 5).value, 3), (Rank('master', 5).value, 4),
-		(Rank('emerald', 5).value, 6), (0, 7)),
+	'role': ((Rank('champion', 5).value, 2), (Rank('grandmaster', 5).value, 3), (Rank('master', 5).value, 4), (0, 6)),
 	'open': ((Rank('champion', 5).value, 2), (Rank('grandmaster', 5).value, 3), (Rank('master', 5).value, 7), (0, 10)),
 }
 
