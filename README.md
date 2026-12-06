@@ -35,6 +35,8 @@ their global display names. `/ow account add|remove|override` change things, so 
 - `/ow q|queue [players] [mode] [prefer]` - Which linked accounts and roles let the mentioned players (e.g. `@Alex @Alphacow`) queue together.
   Left empty in a voice (or stage) channel's chat, `players` is everyone in that call with a linked account (not
   bots), you first; anywhere else it has to be given. The bot has to be in the server to see who's in the call.
+  With only one player (one mention, or one person with a linked account in the call), there's nobody to queue
+  with, so it shows their ranks as `/ow rank` does instead.
   `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or
   `support`, role queue only) shows only the groups where you play that role, and adds you to the group if you
   didn't mention yourself. `prefer: open` is the same as `mode: open`. If none can, shows the 3 closest matchups and how many divisions

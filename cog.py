@@ -121,17 +121,27 @@ class Overwatch(commands.Cog):
 	)
 	async def rank(self, interaction: discord.Interaction, battletag: str | None = None, member: discord.User | None = None) -> None:
 		if battletag:
-			lookups = [(normalize_battletag(battletag), None)]
+			await self._show_ranks(interaction, [(normalize_battletag(battletag), None)])
 		else:
-			target = member or interaction.user
-			battletags = self.config.get_battletags(target.id)
-			if not battletags:
-				await interaction.response.send_message(
-					f"{target.display_name} has no linked Overwatch accounts. Link one with `/ow account add`.", ephemeral=ephemeral(interaction))
-				return
-			lookups = [(tag, target.id) for tag in battletags]
+			await self._show_member_ranks(interaction, member or interaction.user)
 
-		await interaction.response.defer(thinking=True)
+	async def _show_member_ranks(self, interaction: discord.Interaction, member: discord.User | discord.Member) -> None:
+		"""Replies with the ranks of a member's linked accounts, as /ow rank does (also used by /ow queue
+		for a single player)."""
+		battletags = self.config.get_battletags(member.id)
+		if not battletags:
+			no_accounts = f"{member.display_name} has no linked Overwatch accounts. Link one with `/ow account add`."
+			if interaction.response.is_done():
+				await interaction.followup.send(no_accounts, allowed_mentions=discord.AllowedMentions.none())
+			else:
+				await interaction.response.send_message(no_accounts, ephemeral=ephemeral(interaction))
+			return
+		await self._show_ranks(interaction, [(tag, member.id) for tag in battletags])
+
+	async def _show_ranks(self, interaction: discord.Interaction, lookups: list[tuple[str, int | None]]) -> None:
+		"""Replies with these accounts' ranks, as /ow rank does: (BattleTag, the user it's linked to or None) each."""
+		if not interaction.response.is_done():
+			await interaction.response.defer(thinking=True)
 		accounts = await asyncio.gather(*(self._account_ranks(tag, user_id) for tag, user_id in lookups))
 		for message in join_within_limit(self._format_accounts(accounts, self._chat_width(interaction))):
 			# The BattleTag is user input, so never let it ping anyone.
@@ -291,6 +301,10 @@ class Overwatch(commands.Cog):
 				missing = "isn't in this server" if guild else "isn't a Discord user"
 				await interaction.followup.send(f"<@{user_id}> {missing}.", allowed_mentions=discord.AllowedMentions.none())
 				return
+		if len(members) == 1:
+			# Nobody to queue with, so their ranks instead, as /ow rank shows them.
+			await self._show_member_ranks(interaction, next(iter(members.values())))
+			return
 
 		fetched = await asyncio.gather(*(self._member_rank_options(member, mode) for member in members.values()))
 		options = {user_id: member_options for user_id, (member_options, _) in zip(members, fetched)}
