@@ -64,10 +64,8 @@ their global display names. `/ow account add|remove|override` change things, so 
 
 ## Data
 
-- Ranks come from the [OverFast API](https://overfast-api.tekrop.fr), using the same
-  endpoints and rank parsing as [ow-rank-distribution](https://github.com/Zephreo/ow-rank-distribution).
-  `overfast.py` is a Python port of the rank parts of its `OverfastClient.java`.
-  `Rank.value` maps a rank to 0 (Bronze 5) to 44 (Champion 1) for calculations.
+- Ranks come from the [OverFast API](https://overfast-api.tekrop.fr).
+  `overfast.py` maps a rank from 0 (Bronze 5) to 44 (Champion 1) for calculations.
 - `grouping.py` works out which account/role picks let a set of players queue together,
   using the rank-spread limits for the group's highest rank. Role queue: 6 divisions below
   Master, 4 for Master, 3 for Grandmaster, 2 for Champion. Open queue:
