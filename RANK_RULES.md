@@ -24,16 +24,23 @@ rank minus its lowest, and the most it's allowed (inclusive) depends on its
 
 ## Current rules
 
-| Highest rank      | Role queue (5v5) | Open queue (6v6) |
-|-------------------|------------------|------------------|
-| Diamond or below  | 6                | 10               |
-| Master            | 4                | 7                |
-| Grandmaster       | 3                | 3                |
-| Champion          | 2                | 2                |
+| Highest rank      | Role queue (5v5) | 6v6 role queue | Open queue (6v6) |
+|-------------------|------------------|----------------|------------------|
+| Diamond or below  | 6                | 6 (guess)      | 10               |
+| Master            | 4                | 4 (guess)      | 7                |
+| Grandmaster       | 3                | 3 (guess)      | 3                |
+| Champion          | 2                | 2 (guess)      | 2                |
 
 Role queue groups have at most 5 players (1 tank, 2 damage, 2 support) and use
 each player's rank in the role they play. Open queue groups have at most 6 and use
 open queue ranks.
+
+6v6 role queue (`role6`, the 2-2-2 Competitive mini season from 8 December 2026 to
+4 January 2027) groups have at most 6 players (2 tank, 2 damage, 2 support). Blizzard
+hasn't published its rank or grouping rules, and OverFast shows no rank for it, so the
+bot uses each player's role queue rank and the role queue limits. Add an example below
+when the game allows or refuses a 6v6 role queue group, and set `SPREAD_LIMITS['role6']`
+in `grouping.py` to match.
 
 Where the numbers come from:
 

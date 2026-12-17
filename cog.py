@@ -21,12 +21,12 @@ MESSAGE_LIMIT = 2000  # Discord's max message length
 MENTION = re.compile(r'<@!?(\d+)>')
 ROLE_LETTERS = {'tank': 'T', 'damage': 'D', 'support': 'S', 'open': 'O'}
 ROLE_NAMES = {'tank': 'Tank', 'damage': 'Damage', 'support': 'Support', 'open': 'Open Queue'}
-QUEUE_NAMES = {'role': 'role queue', 'open': 'open queue'}
+QUEUE_NAMES = {'role': 'role queue', 'role6': '6v6 role queue', 'open': 'open queue'}
 PreferredRole = Literal['tank', 'damage', 'support', 'open']  # 'open' is the same as mode 'open'
 QUEUE_DESCRIPTION = "Show which accounts and roles let these players queue together"
 QUEUE_PARAMS = {
 	'players': "The players to queue with, as mentions, e.g. @Alex @Alphacow. In a voice chat: the call by default",
-	'mode': "Role queue (5v5, the default) or open queue (6v6)",
+	'mode': "Role queue (5v5, the default), role6 (6v6 role queue, 2-2-2 mini season) or open queue (6v6)",
 	'prefer': "Only show groups where you play this role (adds you if not mentioned). Open = open queue",
 }
 
@@ -256,6 +256,11 @@ class Overwatch(commands.Cog):
 	@app_commands.describe(players=QUEUE_PARAMS['players'])
 	async def oq(self, interaction: discord.Interaction, players: str | None = None) -> None:
 		await self._queue(interaction, players, 'open', None)
+
+	@group.command(name='q6', description="Show which accounts and roles let these players 6v6 role queue together (2-2-2)")
+	@app_commands.describe(players=QUEUE_PARAMS['players'], prefer=QUEUE_PARAMS['prefer'])
+	async def q6(self, interaction: discord.Interaction, players: str | None = None, prefer: PreferredRole | None = None) -> None:
+		await self._queue(interaction, players, 'role6', prefer)
 
 	async def _queue(self, interaction: discord.Interaction, players: str | None, mode: Queue, prefer: PreferredRole | None) -> None:
 		if prefer == 'open':
