@@ -10,7 +10,7 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import aiohttp
 
 BASE_URL = 'https://overfast-api.tekrop.fr'
@@ -127,10 +127,6 @@ class PlayerSummary:
 	avatar: str | None
 	pc: PlatformRanks | None  # None if the player doesn't play on PC (or the profile is private)
 	console: PlatformRanks | None
-	# The last PC ranks seen from a season other than the 6v6 mini season. OverFast only shows the last
-	# season played, so while that's the mini season, the role queue (5v5) ranks come from here. Only the
-	# bot's cache fills it in (see remembering); OverFast's own summaries never have it.
-	pc_role_queue: PlatformRanks | None = None
 
 	@classmethod
 	def parse(cls, player_id: str, data: dict) -> 'PlayerSummary':
@@ -141,7 +137,6 @@ class PlayerSummary:
 			avatar=data.get('avatar'),
 			pc=PlatformRanks.parse(competitive.get('pc')),
 			console=PlatformRanks.parse(competitive.get('console')),
-			pc_role_queue=PlatformRanks.parse(data.get('pc_role_queue')),
 		)
 
 	def to_data(self) -> dict:
@@ -150,42 +145,11 @@ class PlayerSummary:
 			'username': self.username,
 			'avatar': self.avatar,
 			'competitive': {platform: ranks.to_data() if (ranks := getattr(self, platform)) else None for platform in ('pc', 'console')},
-			'pc_role_queue': self.pc_role_queue.to_data() if self.pc_role_queue else None,
 		}
 
-	@property
-	def in_mini_season(self) -> bool:
-		"""Whether the PC profile's last season played is the 6v6 mini season, so its tank, damage and
-		support ranks are 6v6 role queue ranks."""
-		return bool(self.pc and self.pc.season == MINI_SEASON_6V6)
-
-	@property
-	def role_queue_season(self) -> int | None:
-		"""The PC season the role queue (5v5) ranks from pc_ranks() come from."""
-		if self.in_mini_season:
-			return self.pc_role_queue.season if self.pc_role_queue else None
-		return self.pc.season if self.pc else None
-
-	def remembering(self, earlier: 'PlayerSummary | None') -> 'PlayerSummary':
-		"""This summary, keeping an earlier one's role queue ranks for while this one only shows the 6v6 mini season's."""
-		if not self.in_mini_season or earlier is None:
-			return self
-		kept = earlier.pc_role_queue if earlier.in_mini_season else earlier.pc
-		return replace(self, pc_role_queue=kept) if kept else self
-
-	def pc_ranks(self, queue: str = 'role') -> dict[str, Rank]:
-		"""The ranked PC roles, keyed by role name. Open queue's rank is always OverFast's. The tank,
-		damage and support ranks are role queue's (5v5) for queue 'role', the 6v6 mini season's for 'role6'
-		(none unless the profile's last season played is the mini season)."""
-		if not self.pc:
-			return {}
-		shown = self.pc.roles()
-		if queue == 'role6':
-			return shown if self.in_mini_season else {role: rank for role, rank in shown.items() if role == 'open'}
-		if not self.in_mini_season:
-			return shown
-		role_queue = self.pc_role_queue.roles() if self.pc_role_queue else {}
-		return {role: rank for role in ROLES if (rank := shown.get(role) if role == 'open' else role_queue.get(role))}
+	def pc_ranks(self) -> dict[str, Rank]:
+		"""The ranked PC roles, keyed by role name."""
+		return self.pc.roles() if self.pc else {}
 
 	def has_ranks(self) -> bool:
 		"""Whether any role is ranked, on PC or console."""

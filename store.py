@@ -4,9 +4,7 @@
   keyed by Discord user id across every guild (the host stores members per guild), and the host
   doesn't need to know this extension exists.
 - cache.json: the last OverFast summary seen for each BattleTag, to reuse for a while and to fall
-  back on when OverFast can't provide one. While a profile's last season played is the 6v6 mini
-  season, it also keeps the role queue ranks seen before it (PlayerSummary.pc_role_queue), so
-  deleting it then loses those until the account plays a normal season again.
+  back on when OverFast can't provide one. Safe to delete.
 """
 
 import json
