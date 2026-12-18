@@ -23,6 +23,9 @@ MAX_BACKOFF = 10.0
 DIVISIONS = ('bronze', 'silver', 'gold', 'platinum', 'emerald', 'diamond', 'master', 'grandmaster', 'champion')
 TIERS_PER_DIVISION = 5
 ROLES = ('tank', 'damage', 'support', 'open')
+# The season OverFast gives the 2-2-2 6v6 role queue Competitive mini season (8 December 2026 to
+# 4 January 2027). A profile whose last season played is this one shows its 6v6 role queue ranks.
+MINI_SEASON_6V6 = 2666
 
 log = logging.getLogger('voice-channel-status.overwatch')
 

@@ -36,9 +36,10 @@ each player's rank in the role they play. Open queue groups have at most 6 and u
 open queue ranks.
 
 6v6 role queue (`role6`, the 2-2-2 Competitive mini season from 8 December 2026 to
-4 January 2027) groups have at most 6 players (2 tank, 2 damage, 2 support). Blizzard
-hasn't published its rank or grouping rules, and OverFast shows no rank for it, so the
-bot uses each player's role queue rank and the role queue limits. Add an example below
+4 January 2027) groups have at most 6 players (2 tank, 2 damage, 2 support) and use the
+ranks OverFast shows under season 2666, which a profile shows when that's the last season
+it played. Blizzard hasn't published its grouping rules, so the bot uses the role queue
+limits. Add an example below
 when the game allows or refuses a 6v6 role queue group, and set `SPREAD_LIMITS['role6']`
 in `grouping.py` to match.
 

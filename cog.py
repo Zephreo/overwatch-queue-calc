@@ -12,7 +12,7 @@ from text_width import CHAT_WIDTH, line_width, padding, text_width  # The host's
 from util import admins_only, ephemeral  # The host's util.py
 from .grouping import (MAX_GROUP_SIZE, GroupConfiguration, Queue, RankOption, closest_configurations, group_configurations,
 	most_interesting_first, rank_options)
-from .overfast import (DIVISIONS, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
+from .overfast import (DIVISIONS, MINI_SEASON_6V6, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
 	Rank, normalize_battletag, to_player_id)
 from .blizzard import resolve_player_id
 from .store import Config, RankOverride, SummaryCache
@@ -165,7 +165,8 @@ class Overwatch(commands.Cog):
 				return [f"**{battletag}**: couldn't reach the OverFast API, try again later"]
 			return [f"**{battletag}**: no competitive ranks, the profile may be private"]
 
-		season = f" (Season {summary.pc.season})" if ranks and summary and summary.pc and summary.pc.season else ""
+		pc_season = summary.pc.season if ranks and summary and summary.pc else None
+		season = f" (Season {pc_season}{', 6v6 role queue' if pc_season == MINI_SEASON_6V6 else ''})" if pc_season else ""
 		lines: list[str | dict[str, Rank]] = [f"**{battletag}**{season}"]
 		if ranks:
 			lines.append(ranks)
@@ -256,11 +257,6 @@ class Overwatch(commands.Cog):
 	@app_commands.describe(players=QUEUE_PARAMS['players'])
 	async def oq(self, interaction: discord.Interaction, players: str | None = None) -> None:
 		await self._queue(interaction, players, 'open', None)
-
-	@group.command(name='q6', description="Show which accounts and roles let these players 6v6 role queue together (2-2-2)")
-	@app_commands.describe(players=QUEUE_PARAMS['players'], prefer=QUEUE_PARAMS['prefer'])
-	async def q6(self, interaction: discord.Interaction, players: str | None = None, prefer: PreferredRole | None = None) -> None:
-		await self._queue(interaction, players, 'role6', prefer)
 
 	async def _queue(self, interaction: discord.Interaction, players: str | None, mode: Queue, prefer: PreferredRole | None) -> None:
 		if prefer == 'open':
@@ -357,6 +353,9 @@ class Overwatch(commands.Cog):
 			# An account with overrides still counts when OverFast can't find it, so that's not a problem.
 			if error and not overridden:
 				problems.append(f"{name}'s account `{tag}` has a private profile" if isinstance(error, PlayerNotFound) else f"Couldn't fetch {name}'s account `{tag}`")
+			if mode == 'role6' and not (summary and summary.pc and summary.pc.season == MINI_SEASON_6V6):
+				# Only a profile last played in the 6v6 mini season shows 6v6 role queue ranks.
+				ranks = {role: rank for role, rank in ranks.items() if role == 'open'}
 			if ranks:
 				accounts[to_player_id(tag)] = ranks
 

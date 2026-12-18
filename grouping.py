@@ -14,9 +14,9 @@ Role queue uses each player's tank/damage/support ranks with at most 1 tank, 2 d
 and 2 support; open queue uses their open queue rank in any role.
 
 6v6 role queue ('role6', the 2-2-2 Competitive mini season from 8 December 2026 to
-4 January 2027) allows 2 tanks, 2 damage and 2 support. Blizzard hasn't said what ranks
-or rank limits it uses, and OverFast has no rank for it, so it uses the role queue ranks
-and limits until an in-game example says otherwise.
+4 January 2027) allows 2 tanks, 2 damage and 2 support, using the ranks OverFast shows under
+season 2666 (overfast.MINI_SEASON_6V6). Blizzard hasn't said what rank limits it has, so it
+uses role queue's until an in-game example says otherwise.
 
 RANK_RULES.md records the in-game examples these limits are worked out from.
 """
