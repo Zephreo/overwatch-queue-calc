@@ -28,6 +28,7 @@ their global display names. `/ow account add|remove|override` change things, so 
 (`ADMIN_USER_IDS`) can run them.
 
 - `/ow rank [battletag] [member]` - Competitive ranks for a BattleTag, or for a member's linked accounts (default: you).
+  An account last played in the 6v6 mini season also gets a `6v6 role queue (Season 2666)` line with those ranks.
   Ranks are lined up in a column per role across all the accounts, the same way as `/ow q`'s picks: a role an
   account has no rank for shows as Unranked (with the `unranked` emoji) where a rank after it on the line needs
   it to stay in its column, and is left out at a line's end. In a voice channel's chat lines too wide for it are broken, e.g. tank and
@@ -39,7 +40,8 @@ their global display names. `/ow account add|remove|override` change things, so 
   with, so it shows their ranks as `/ow rank` does instead.
   `mode` is `role` (5v5, the default), `role6` (6v6 role queue: 2 tank, 2 damage, 2 support, the Competitive
   mini season from 8 December 2026 to 4 January 2027, using the ranks OverFast shows under season 2666, so only
-  accounts last played in it) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or
+  accounts last played in it) or `open` (6v6, using open queue ranks). OverFast only shows the last season
+  played, so while that's the mini season, role queue uses the last ranks the bot cached before it. `prefer` (`tank`, `damage` or
   `support`, role queue and 6v6 role queue only) shows only the groups where you play that role, and adds you to the group if you
   didn't mention yourself. `prefer: open` is the same as `mode: open`. If none can, shows the 3 closest matchups and how many divisions
   apart they are. Results come most interesting first (`grouping.most_interesting_first`): each next one

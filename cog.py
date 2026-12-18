@@ -152,24 +152,30 @@ class Overwatch(commands.Cog):
 
 			['**Nacho#12476** (Season 25)', {'tank': Rank('diamond', 1), 'damage': Rank('master', 4), ...}]
 
-		Console ranks, if any, get a line of their own after a 'Console (Season 25)' line. Given the user the
-		account is linked to, their overrides silently replace OverFast's PC ranks.
+		The PC ranks are role queue's (5v5). While the profile's last season played is the 6v6 mini season, its
+		6v6 role queue ranks get a line of their own after a '6v6 role queue (Season 2666)' line, and the role
+		queue ranks are the last ones seen before it (see PlayerSummary.remembering). Console ranks, if any, get
+		a line of their own after a 'Console (Season 25)' line. Given the user the account is linked to, their
+		overrides silently replace OverFast's PC role queue ranks.
 		"""
 		summary, error = await self._fetch_summary(battletag, user_id)
 		ranks, _ = self._effective_ranks(user_id, battletag, summary)
+		# Only the 6v6 mini season's own ranks; open queue is already on the role queue line.
+		mini = {role: rank for role, rank in summary.pc_ranks('role6').items() if role != 'open'} if summary and summary.in_mini_season else {}
 		console = summary.console.roles() if summary and summary.console else {}
-		if not ranks and not console:
+		if not ranks and not mini and not console:
 			if isinstance(error, PlayerNotFound):
 				return [f"**{battletag}**: profile is private"]
 			if error:
 				return [f"**{battletag}**: couldn't reach the OverFast API, try again later"]
 			return [f"**{battletag}**: no competitive ranks, the profile may be private"]
 
-		pc_season = summary.pc.season if ranks and summary and summary.pc else None
-		season = f" (Season {pc_season}{', 6v6 role queue' if pc_season == MINI_SEASON_6V6 else ''})" if pc_season else ""
-		lines: list[str | dict[str, Rank]] = [f"**{battletag}**{season}"]
+		season = summary.role_queue_season if ranks and summary else None
+		lines: list[str | dict[str, Rank]] = [f"**{battletag}**{f' (Season {season})' if season else ''}"]
 		if ranks:
 			lines.append(ranks)
+		if mini:
+			lines += [f"6v6 role queue (Season {MINI_SEASON_6V6})", mini]
 		if console:
 			lines += [f"Console (Season {summary.console.season})", console]
 		return lines
@@ -222,18 +228,24 @@ class Overwatch(commands.Cog):
 			self.log.info(f"Using {battletag}'s summary from {fetched}: OverFast {'failed' if error else 'showed no ranks'}")
 			return cached.summary, None
 		if summary:
+			# While OverFast only shows the 6v6 mini season, keep the role queue ranks seen before it.
+			summary = summary.remembering(cached.summary if cached else None)
 			self.summary_cache.put(battletag, summary)
 		return summary, error
 
-	def _effective_ranks(self, user_id: int | None, battletag: str, summary: PlayerSummary | None) -> tuple[dict[str, Rank], set[str]]:
+	def _effective_ranks(self, user_id: int | None, battletag: str, summary: PlayerSummary | None, queue: str = 'role') -> tuple[dict[str, Rank], set[str]]:
 		"""An account's PC ranks by role with the user's overrides applied, and which roles were overridden.
+		queue 'role' gives the role queue (5v5) tank, damage and support ranks, 'role6' the 6v6 mini season's
+		(see PlayerSummary.pc_ranks).
 
 		Overrides that OverFast has moved past (see RankOverride.applies) are cleared here.
 		"""
-		current = summary.pc_ranks() if summary else {}
+		current = summary.pc_ranks(queue) if summary else {}
 		ranks, overridden = dict(current), set()
 		overrides = self.config.get_overrides(user_id, battletag) if user_id is not None else {}
 		for role, override in overrides.items():
+			if queue == 'role6' and role != 'open':
+				continue  # Overrides are for role queue (5v5) ranks
 			if override.applies(current.get(role)):
 				ranks[role] = override.rank
 				overridden.add(role)
@@ -349,13 +361,10 @@ class Overwatch(commands.Cog):
 		accounts: dict[str, dict[str, Rank]] = {}
 		problems = []
 		for tag, (summary, error) in zip(battletags, results):
-			ranks, overridden = self._effective_ranks(member.id, tag, summary)
+			ranks, overridden = self._effective_ranks(member.id, tag, summary, 'role6' if mode == 'role6' else 'role')
 			# An account with overrides still counts when OverFast can't find it, so that's not a problem.
 			if error and not overridden:
 				problems.append(f"{name}'s account `{tag}` has a private profile" if isinstance(error, PlayerNotFound) else f"Couldn't fetch {name}'s account `{tag}`")
-			if mode == 'role6' and not (summary and summary.pc and summary.pc.season == MINI_SEASON_6V6):
-				# Only a profile last played in the 6v6 mini season shows 6v6 role queue ranks.
-				ranks = {role: rank for role, rank in ranks.items() if role == 'open'}
 			if ranks:
 				accounts[to_player_id(tag)] = ranks
 
