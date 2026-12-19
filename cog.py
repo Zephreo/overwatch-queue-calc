@@ -12,7 +12,7 @@ from text_width import CHAT_WIDTH, line_width, padding, text_width  # The host's
 from util import admins_only, ephemeral  # The host's util.py
 from .grouping import (MAX_GROUP_SIZE, GroupConfiguration, Queue, RankOption, closest_configurations, group_configurations,
 	most_interesting_first, rank_options)
-from .overfast import (DIVISIONS, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
+from .overfast import (DIVISIONS, MINI_SEASON_6V6, ROLES, TIERS_PER_DIVISION, OverfastClient, OverfastError, PlayerNotFound, PlayerSummary,
 	Rank, normalize_battletag, to_player_id)
 from .blizzard import resolve_player_id
 from .store import Config, RankOverride, SummaryCache
@@ -21,12 +21,12 @@ MESSAGE_LIMIT = 2000  # Discord's max message length
 MENTION = re.compile(r'<@!?(\d+)>')
 ROLE_LETTERS = {'tank': 'T', 'damage': 'D', 'support': 'S', 'open': 'O'}
 ROLE_NAMES = {'tank': 'Tank', 'damage': 'Damage', 'support': 'Support', 'open': 'Open Queue'}
-QUEUE_NAMES = {'role': 'role queue', 'open': 'open queue'}
+QUEUE_NAMES = {'role': 'role queue', 'role6': '6v6 role queue', 'open': 'open queue'}
 PreferredRole = Literal['tank', 'damage', 'support', 'open']  # 'open' is the same as mode 'open'
 QUEUE_DESCRIPTION = "Show which accounts and roles let these players queue together"
 QUEUE_PARAMS = {
 	'players': "The players to queue with, as mentions, e.g. @Alex @Alphacow. In a voice chat: the call by default",
-	'mode': "Role queue (5v5, the default) or open queue (6v6)",
+	'mode': "Role queue (5v5, the default), role6 (6v6 role queue, 2-2-2 mini season) or open queue (6v6)",
 	'prefer': "Only show groups where you play this role (adds you if not mentioned). Open = open queue",
 }
 
@@ -165,7 +165,8 @@ class Overwatch(commands.Cog):
 				return [f"**{battletag}**: couldn't reach the OverFast API, try again later"]
 			return [f"**{battletag}**: no competitive ranks, the profile may be private"]
 
-		season = f" (Season {summary.pc.season})" if ranks and summary and summary.pc and summary.pc.season else ""
+		pc_season = summary.pc.season if ranks and summary and summary.pc else None
+		season = f" (Season {pc_season}{', 6v6 role queue' if pc_season == MINI_SEASON_6V6 else ''})" if pc_season else ""
 		lines: list[str | dict[str, Rank]] = [f"**{battletag}**{season}"]
 		if ranks:
 			lines.append(ranks)
@@ -352,6 +353,9 @@ class Overwatch(commands.Cog):
 			# An account with overrides still counts when OverFast can't find it, so that's not a problem.
 			if error and not overridden:
 				problems.append(f"{name}'s account `{tag}` has a private profile" if isinstance(error, PlayerNotFound) else f"Couldn't fetch {name}'s account `{tag}`")
+			if mode == 'role6' and not (summary and summary.pc and summary.pc.season == MINI_SEASON_6V6):
+				# Only a profile last played in the 6v6 mini season shows 6v6 role queue ranks.
+				ranks = {role: rank for role, rank in ranks.items() if role == 'open'}
 			if ranks:
 				accounts[to_player_id(tag)] = ranks
 

@@ -37,8 +37,10 @@ their global display names. `/ow account add|remove|override` change things, so 
   bots), you first; anywhere else it has to be given. The bot has to be in the server to see who's in the call.
   With only one player (one mention, or one person with a linked account in the call), there's nobody to queue
   with, so it shows their ranks as `/ow rank` does instead.
-  `mode` is `role` (5v5, the default) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or
-  `support`, role queue only) shows only the groups where you play that role, and adds you to the group if you
+  `mode` is `role` (5v5, the default), `role6` (6v6 role queue: 2 tank, 2 damage, 2 support, the Competitive
+  mini season from 8 December 2026 to 4 January 2027, using the ranks OverFast shows under season 2666, so only
+  accounts last played in it) or `open` (6v6, using open queue ranks). `prefer` (`tank`, `damage` or
+  `support`, role queue and 6v6 role queue only) shows only the groups where you play that role, and adds you to the group if you
   didn't mention yourself. `prefer: open` is the same as `mode: open`. If none can, shows the 3 closest matchups and how many divisions
   apart they are. Results come most interesting first (`grouping.most_interesting_first`): each next one
   is the one that shows the most the ones above it haven't, first the roles each player can play and the
@@ -69,7 +71,8 @@ their global display names. `/ow account add|remove|override` change things, so 
 - `grouping.py` works out which account/role picks let a set of players queue together,
   using the rank-spread limits for the group's highest rank. Role queue: 6 divisions below
   Master, 4 for Master, 3 for Grandmaster, 2 for Champion. Open queue:
-  10 below Master, 7 for Master, 3 for Grandmaster, 2 for Champion. Used by `/ow queue`.
+  10 below Master, 7 for Master, 3 for Grandmaster, 2 for Champion. 6v6 role queue: the same as role
+  queue for now (unconfirmed). Used by `/ow queue`.
   `RANK_RULES.md` records the in-game examples the limits are worked out from.
 - Rank emojis: `assets/build_rank_emojis.py` builds one per rank (e.g. `diamond2`, used by every
   command) and one per division without a number (e.g. `diamond`, no longer used) from Blizzard's icons in

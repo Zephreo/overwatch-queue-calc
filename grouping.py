@@ -13,6 +13,11 @@ rank is within the limit for that highest rank (inclusive), which depends on the
 Role queue uses each player's tank/damage/support ranks with at most 1 tank, 2 damage
 and 2 support; open queue uses their open queue rank in any role.
 
+6v6 role queue ('role6', the 2-2-2 Competitive mini season from 8 December 2026 to
+4 January 2027) allows 2 tanks, 2 damage and 2 support, using the ranks OverFast shows under
+season 2666 (overfast.MINI_SEASON_6V6). Blizzard hasn't said what rank limits it has, so it
+uses role queue's until an in-game example says otherwise.
+
 RANK_RULES.md records the in-game examples these limits are worked out from.
 """
 
@@ -23,7 +28,7 @@ from dataclasses import dataclass
 from typing import Callable, Iterable, Iterator, Literal, Mapping, Sequence
 from .overfast import Rank
 
-Queue = Literal['role', 'open']
+Queue = Literal['role', 'role6', 'open']
 
 # Per queue: (Rank.value the highest rank starts at, max gap), checked top down. The gaps
 # must never grow as the highest rank goes up, since the searches below rely on that.
@@ -31,12 +36,17 @@ SPREAD_LIMITS: dict[str, tuple[tuple[int, int], ...]] = {
 	'role': ((Rank('champion', 5).value, 2), (Rank('grandmaster', 5).value, 3), (Rank('master', 5).value, 4), (0, 6)),
 	'open': ((Rank('champion', 5).value, 2), (Rank('grandmaster', 5).value, 3), (Rank('master', 5).value, 7), (0, 10)),
 }
+# Unconfirmed: the same as role queue until an in-game example says otherwise (see RANK_RULES.md).
+SPREAD_LIMITS['role6'] = SPREAD_LIMITS['role']
 
-# Most players in a group: role queue is 5v5, open queue 6v6.
-MAX_GROUP_SIZE: dict[str, int] = {'role': 5, 'open': 6}
+# Most players in a group: role queue is 5v5, 6v6 role queue and open queue 6v6.
+MAX_GROUP_SIZE: dict[str, int] = {'role': 5, 'role6': 6, 'open': 6}
 
 # Most players per role in a role queue group.
 ROLE_QUEUE_LIMITS = {'tank': 1, 'damage': 2, 'support': 2}
+
+# Most players per role in each queue with fixed roles (open queue has none).
+ROLE_LIMITS: dict[str, dict[str, int]] = {'role': ROLE_QUEUE_LIMITS, 'role6': {'tank': 2, 'damage': 2, 'support': 2}}
 
 
 def max_spread(highest: Rank, queue: Queue = 'role') -> int:
@@ -104,15 +114,15 @@ def rank_options(accounts: Mapping[str, Mapping[str, Rank]]) -> list[RankOption]
 def group_configurations(
 	options: Mapping[int, Sequence[RankOption]],
 	queue: Queue = 'role',
-	role_limits: Mapping[str, int] = ROLE_QUEUE_LIMITS,
+	role_limits: Mapping[str, int] | None = None,
 ) -> list[GroupConfiguration]:
 	"""Every way the given players can queue together, picking one account and role each.
 
 	Args:
 		options: Each player's RankOptions (see rank_options), keyed by Discord user id.
-		queue: 'role' uses tank/damage/support ranks and caps each role at role_limits.
-			'open' uses open queue ranks only. Each has its own spread limits and group size.
-		role_limits: Most players per role in role queue.
+		queue: 'role' (5v5) and 'role6' (6v6) use tank/damage/support ranks and cap each role at
+			role_limits. 'open' uses open queue ranks only. Each has its own spread limits and group size.
+		role_limits: Most players per role in role queue. Default: the queue's ROLE_LIMITS.
 
 	Returns:
 		The valid configurations, tightest rank spread first. Empty if the players can't
@@ -183,7 +193,7 @@ def most_interesting_first(configurations: Sequence[GroupConfiguration]) -> Iter
 def closest_configurations(
 	options: Mapping[int, Sequence[RankOption]],
 	queue: Queue = 'role',
-	role_limits: Mapping[str, int] = ROLE_QUEUE_LIMITS,
+	role_limits: Mapping[str, int] | None = None,
 	count: int = 3,
 ) -> list[GroupConfiguration]:
 	"""The configurations nearest to being allowed, for when group_configurations finds none.
@@ -218,7 +228,7 @@ def closest_configurations(
 def _search(
 	options: Mapping[int, Sequence[RankOption]],
 	queue: Queue,
-	role_limits: Mapping[str, int],
+	role_limits: Mapping[str, int] | None,
 	too_wide: Callable[[Rank, Rank], bool],
 ) -> Iterator[GroupConfiguration]:
 	"""Yields every pick of one option per player that fits the queue, without two players sharing an account.
@@ -229,6 +239,8 @@ def _search(
 	users = list(options)
 	if not users or len(users) > MAX_GROUP_SIZE[queue]:
 		return
+	if role_limits is None:
+		role_limits = ROLE_LIMITS.get(queue, {})
 
 	def usable(option: RankOption) -> bool:
 		return option.role == 'open' if queue == 'open' else option.role in role_limits
@@ -250,7 +262,7 @@ def _search(
 		for option in candidates[user]:
 			if option.player_id in used_accounts:
 				continue  # Two players can't be on the same account
-			if queue == 'role' and role_counts[option.role] >= role_limits[option.role]:
+			if queue != 'open' and role_counts[option.role] >= role_limits[option.role]:
 				continue
 			low = option.rank if lowest is None or option.rank.value < lowest.value else lowest
 			high = option.rank if highest is None or option.rank.value > highest.value else highest
